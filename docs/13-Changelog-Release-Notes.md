@@ -5,6 +5,30 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v1.99.0 — 2026-12-01 · Edit any location, and last month's unserved
+
+### Any BDO can edit any agent's location - and his name stays on it
+- On the Agents list and My Branch, every location now has an **Edit** button (or **Add** when it
+  is missing) for anyone who can work agents. The edit box opens with the current text filled in.
+- Under each location: **by <name> · <date>** - the officer who entered or last edited it. A location
+  changed by a performance file reads **by Performance file**.
+- Every change is kept (old text, new text, who, when). The edit box shows the agent's
+  **Location history**.
+- Locations captured while serving, waking or recruiting are stamped the same way.
+
+### Unserved Last Month - a new sidebar window
+- **OM:** at the start of each month, upload the Excel of transacting agents nobody served last
+  month. Columns: **Acc Number, Acc Name, Branch, Activation Status**. Pick the month they were
+  unserved; uploading the same month again replaces its list. **Remove this month** takes it down.
+- **BDO:** sees only the agents in **his own branches** (the OM's branch assignment), with acc number,
+  acc name, branch, activation status, phone, location, and whether anyone has served the agent yet
+  this month. Search and Excel download included.
+
+Schema **v37** (applied automatically on first load): `agents.loc_by`, `agents.loc_at`, new tables
+`agent_location_log` and `unserved_agents`. APP_VERSION 1.99.0, assets bumped to v118.
+
+---
+
 ## v1.98.1 — 2026-10-27 · Say when the race is closed
 
 - **The problem:** ticking starts closed, and only the OM opens it. While it was closed, the

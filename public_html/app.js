@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '1.98.1';
+  var APP_VERSION = '1.99.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -922,6 +922,8 @@
     { key: 'agents',      label: 'Agents',      icon: 'users' },
     /* the acceleration race (v1.98): its own entry while the officers race */
     { key: 'race',        label: 'Txn Acceleration', icon: 'zap' },
+    /* last month's unserved transacting agents (v1.99) */
+    { key: 'unserved',    label: 'Unserved Last Month', icon: 'alert' },
     { key: 'performance', label: 'Performance', icon: 'percent' },
     { key: 'reports',     label: 'Reports',     icon: 'upload' },
     { key: 'bdos',        label: 'Team',        icon: 'users' },
@@ -1206,6 +1208,7 @@
       }
       if (m.key === 'dashboard' && (can('dashboard', 'v') || can('mybase', 'v'))) out.push(m);
       if (m.key === 'race' && (isManager() || can('mybase', 'v'))) out.push(m);
+      if (m.key === 'unserved' && (isManager() || can('mybase', 'v'))) out.push(m);
       /* the officer window - the team leader above all, since approving route
        * plans and float shortages is his job */
       if (m.key === 'bdos' && (isManager() || (!isFieldUser() && can('reports', 'v')))) out.push(m);
@@ -1260,7 +1263,7 @@
    * B..."), so the bar gets its own short forms. Same destination, fewer
    * letters - a truncated label teaches nobody anything. */
   var BOTNAV_SHORT = {
-    mybase: 'My Base', daily: 'Report', agents: 'Agents', dashboard: 'Home', race: 'Txn Acc',
+    mybase: 'My Base', daily: 'Report', agents: 'Agents', dashboard: 'Home', race: 'Txn Acc', unserved: 'Unserved',
     bdos: 'BDOs', inbox: 'Messages', upload: 'Upload',
     targets: 'Targets', commission: 'Commission', data: 'Settings'
   };
@@ -1401,6 +1404,7 @@
     else if (key === 'activeness') viewActiveness(v);
     else if (key === 'followup') viewFollowup(v);
     else if (key === 'race') viewRace(v);
+    else if (key === 'unserved') viewUnserved(v);
     else if (key === 'fuel') viewFuel(v);
     else if (key === 'mybase') viewMyBase(v);
     else if (key === 'daily') viewDaily(v);
@@ -2429,6 +2433,124 @@
       '</tbody></table></div></div>';
   }
   /*
+   * UNSERVED LAST MONTH (v1.99). The OM uploads, at the start of each month,
+   * the Excel of transacting agents nobody served last month (Acc Number,
+   * Acc Name, Branch, Activation Status). A BDO sees the ones in his own
+   * branches, and whether anybody has served each one yet this month.
+   */
+  function monthText(ym) {
+    if (!ym) return '';
+    var d = new Date(ym + '-01T00:00:00');
+    return isNaN(d) ? ym : d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  }
+  function prevMonthOf(ym) {
+    var y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7)) - 1;
+    if (m < 1) { m = 12; y--; }
+    return y + '-' + String(m).padStart(2, '0');
+  }
+  function viewUnserved(v) {
+    var mgr = isManager();
+    var def = prevMonthOf(state.openMonth || curMonth());
+    v.innerHTML = '<h1 class="page-title">' + t('Unserved Last Month') + '</h1>' +
+      '<p class="page-sub">' + (mgr
+        ? t('Upload at the start of every month: the transacting agents nobody served last month. Each BDO sees the ones in his branches.')
+        : t('Transacting agents in your branches that nobody served last month. Serve them first this month.')) + '</p>' +
+      (mgr ? '<div class="panel"><h2>' + svg('upload') + t('Upload last month\'s unserved agents') + '</h2>' +
+        '<p class="note">' + t('Excel columns: Acc Number, Acc Name, Branch, Activation Status. Uploading the same month again replaces its list.') + '</p>' +
+        '<div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end">' +
+        '<div class="field"><label>' + t('Month they were unserved') + '</label><input type="month" id="unsMonth" value="' + esc(def) + '"></div>' +
+        '<div class="field"><label>' + t('Excel file') + '</label><input type="file" id="unsFile" accept=".xlsx,.xls,.csv"></div>' +
+        '<button class="btn" data-action="unservedUpload">' + svg('upload') + ' ' + t('Upload') + '</button></div>' +
+        '<div id="unsResult" style="margin-top:8px"></div></div>' : '') +
+      '<div id="unsBox"><div class="note">' + t('Loading') + '...</div></div>';
+    unservedLoad(state._unsMonth || '');
+  }
+  function unservedLoad(month) {
+    api('unserved_get', { qs: month ? '&month=' + encodeURIComponent(month) : '' }).then(function (d) {
+      state._uns = d;
+      var box = elById('unsBox'); if (!box) return;
+      box.innerHTML = unservedHtml(d);
+      var sb = elById('unsSearch');
+      if (sb) sb.addEventListener('input', function () {
+        var q = sb.value.trim().toLowerCase();
+        box.querySelectorAll('tbody tr[data-s]').forEach(function (tr) {
+          tr.style.display = !q || tr.getAttribute('data-s').indexOf(q) >= 0 ? '' : 'none';
+        });
+      });
+    }).catch(function (e) { var b = elById('unsBox'); if (b) b.innerHTML = errBox(e); });
+  }
+  function unservedHtml(d) {
+    var items = d.items || [];
+    if (!(d.months || []).length) {
+      return '<div class="panel">' + emptyState('alert', t('No list yet'),
+        d.manager ? t('Upload last month\'s unserved agents above.') : t('Your OM has not uploaded last month\'s unserved agents yet.')) + '</div>';
+    }
+    if (!d.manager && !(d.branches || []).length) {
+      return '<div class="panel">' + emptyState('alert', t('No branch assigned'),
+        t('This list shows the agents in your branches. Ask your OM to assign you a branch.')) + '</div>';
+    }
+    var chips = (d.months || []).map(function (m) {
+      return '<button class="role-chip' + (m.month === d.month ? ' active' : '') + '" data-action="unservedMonth" data-v="' + esc(m.month) + '">' +
+        esc(monthText(m.month)) + (d.manager ? ' <b>' + fmt(m.count) + '</b>' : '') + '</button>';
+    }).join('');
+    var servedNow = items.filter(function (a) { return a.servedBy; }).length;
+    var rows = items.map(function (a, i) {
+      var st = (a.actStatus || '').toUpperCase();
+      var stPill = st ? '<span class="pill ' + (st.indexOf('IN') === 0 || st.indexOf('NOT') === 0 || st.indexOf('DORM') === 0 ? 'bad' : 'ok') + '">' + esc(st) + '</span>' : '-';
+      var now = a.servedBy
+        ? '<span class="pill ok">' + t('Served by') + ' ' + esc(a.servedByName || a.servedBy) + '</span>'
+        : '<span class="pill bad">' + t('Not yet') + '</span>';
+      return '<tr data-s="' + esc(((a.name || '') + ' ' + (a.acc || '') + ' ' + (a.branch || '')).toLowerCase()) + '">' +
+        '<td class="c-meta" data-l="No.">' + (i + 1) + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Acc number')) + '">' + esc(a.acc) + '</td>' +
+        '<td class="c-name">' + esc(a.name || '-') + '</td>' +
+        '<td class="c-meta" data-l="branch">' + esc(a.branch || '-') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Activation status')) + '">' + stPill + '</td>' +
+        '<td class="c-meta" data-l="phone">' + (a.phone ? telHtml(a.phone) : '-') + '</td>' +
+        '<td class="c-meta" data-l="location">' + (a.id ? locCellHtml(a) : '<span class="note">' + t('Not in the agent list') + '</span>') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('This month')) + '">' + now + '</td></tr>';
+    }).join('') || '<tr><td colspan="8">' + emptyState('check', t('Nobody here'),
+      d.manager ? t('This month\'s list is empty.') : t('No unserved agents in your branches for this month.')) + '</td></tr>';
+    return '<div class="panel">' +
+      '<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">' + chips + '<div class="spacer"></div>' +
+      '<button class="ghost mini" data-action="unservedExcel">' + svg('download') + ' Excel</button>' +
+      (d.manager ? '<button class="ghost mini" data-action="unservedErase" data-v="' + esc(d.month) + '">' + t('Remove this month') + '</button>' : '') + '</div>' +
+      '<h2>' + svg('alert') + t('Unserved in') + ' ' + esc(monthText(d.month)) + ' (' + fmt(items.length) + ')</h2>' +
+      '<p class="note">' + fmt(servedNow) + ' ' + t('of') + ' ' + fmt(items.length) + ' ' + t('served so far this month.') +
+      (!d.manager ? ' ' + t('Your branches') + ': ' + esc((d.branches || []).join(', ')) : '') + '</p>' +
+      (items.length > 8 ? '<div class="field" style="margin-bottom:10px"><label>' + t('Search') + '</label><input id="unsSearch" autocomplete="off" placeholder="' +
+        esc(t('name, acc, branch...')) + '"></div>' : '') +
+      '<div class="tablewrap cardwrap"><table class="cardable"><thead><tr><th>No.</th><th>' + t('Acc number') + '</th><th>' + t('Acc name') +
+      '</th><th>' + t('Branch') + '</th><th>' + t('Activation status') + '</th><th>' + t('Phone') + '</th><th>' + t('Location') +
+      '</th><th>' + t('This month') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+  }
+  function unservedUpload() {
+    var month = (elById('unsMonth') || {}).value || '';
+    var box = elById('unsResult');
+    if (!/^\d{4}-\d{2}$/.test(month)) { toast(t('Pick the month they were unserved'), 'warn'); return; }
+    readExcel(elById('unsFile'), function (rows) {
+      if (box) box.innerHTML = '<span class="note">' + t('Importing') + ' ' + fmt(rows.length) + ' ' + t('rows...') + '</span>';
+      api('unserved_upload', { body: { month: month, rows: rows } }).then(function (d) {
+        if (box) box.innerHTML = '<span class="pill ok">' + fmt(d.count) + ' ' + t('unserved agents saved for') + ' ' + esc(monthText(d.month)) + '</span>';
+        toast(fmt(d.count) + ' ' + t('unserved agents saved'), 'ok');
+        state._unsMonth = d.month;
+        unservedLoad(d.month);
+      }).catch(function (e) { if (box) box.innerHTML = '<span class="err">' + esc(e.message) + '</span>'; });
+    });
+  }
+  function unservedExcel() {
+    var d = state._uns; if (!d || !(d.items || []).length) { toast(t('Nothing to download'), 'warn'); return; }
+    if (!xlsxReady()) return;
+    var data = d.items.map(function (a, i) {
+      return { 'No.': i + 1, 'Acc Number': a.acc, 'Acc Name': a.name, 'Branch': a.branch, 'Activation Status': a.actStatus,
+               'Phone': a.phone, 'Physical Location': a.physical_location, 'Location by': a.locByName || '',
+               'Served this month by': a.servedByName || '' };
+    });
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), 'Unserved');
+    XLSX.writeFile(wb, 'Unserved agents - ' + monthText(d.month) + '.xlsx');
+  }
+  /*
    * THE TICKS AS A WORKBOOK (v1.98): today's by default, the month's when that
    * list is showing. A summary of every BDO, every tick on one sheet, then one
    * sheet per BDO with his own agents - the way the office hands lists out.
@@ -2584,7 +2706,7 @@
     return '<tr data-agent="' + a.id + '"' + accelRowCls(a) + '><td class="c-meta" data-l="acc">' + esc(a.acc) + '</td>' +
       '<td class="c-name">' + name + ' ' + bandPill(a.band) + actInfoHtml(a) + '</td>' +
       '<td class="c-meta" data-l="phone">' + telHtml(a.phone) + '</td><td class="c-meta" data-l="branch">' + esc(a.branch || '-') + '</td>' +
-      '<td class="c-meta" data-l="location">' + (a.physical_location ? esc(a.physical_location) : '<span class="pill bad">missing</span>') + '</td>' +
+      '<td class="c-meta" data-l="location">' + locCellHtml(a) + '</td>' +
       '<td class="c-kpis"><div class="kchips">' + kpiChips(a, editable) + accelChip(a) + accelClaimHtml(a, editable) + '</div></td>' +
       '</tr>';
   }
@@ -3917,7 +4039,7 @@
         return '<tr' + accelRowCls(a) + '><td class="c-level">' + bandPill(a.band) + '</td>' +
           '<td class="c-name">' + esc(a.name) + '<div class="note">' + esc(a.acc) + '</div>' + actInfoHtml(a) + '</td>' +
           '<td class="c-meta" data-l="phone">' + telHtml(a.phone) + '</td>' +
-          '<td class="c-meta" data-l="location">' + (a.physical_location ? esc(a.physical_location) : '<span class="pill bad">missing</span>') + '</td>' +
+          '<td class="c-meta" data-l="location">' + locCellHtml(a) + '</td>' +
           '<td class="c-meta" data-l="branch">' + esc(a.branch || '-') + '</td>' +
           '<td class="c-kpis"><div class="kchips">' + kpiChips(a, editable) + accelChip(a) + accelClaimHtml(a, editable) + '</div></td></tr>';
       }).join('') || '<tr><td colspan="6">' + emptyState('phone', t('Nothing here yet'),
@@ -4211,11 +4333,42 @@
       .then(function () { closeModal(); toast('Shortage reported to management', 'ok'); })
       .catch(function (e) { toast(e.message, 'err'); });
   }
-  function setLocModal(id, name) {
-    openModal('<h2>' + svg('pin') + ' Location of ' + esc(name) + '</h2>' +
-      '<div class="field"><label>Physical location</label><input id="locInput" placeholder="e.g. Sakina, near the mosque"></div>' +
-      '<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="ghost" data-action="closeModal">Cancel</button>' +
-      '<button class="btn" data-action="setLocGo" data-id="' + id + '">Save location</button></div>');
+  /*
+   * THE LOCATION CELL (v1.99): the place, who entered or last edited it and
+   * when, and - for any officer who can work agents - an Edit button. Any
+   * officer may correct any agent's location; the name stays on it.
+   */
+  function locCellHtml(a) {
+    var loc = (a.physical_location || '').trim();
+    var who = a.locByName || a.locBy || '';
+    var when = (a.locAt || '').slice(0, 10);
+    var edit = (can('mybase', 'e') && a.id)
+      ? ' <button class="ghost mini loc-edit" data-action="setLoc" data-id="' + a.id + '" data-name="' + esc(a.name || '') +
+        '" data-loc="' + esc(loc) + '" title="' + esc(t('Edit location')) + '">' + svg('pin') + ' ' + (loc ? t('Edit') : t('Add')) + '</button>'
+      : '';
+    return (loc ? esc(loc) : '<span class="pill bad">missing</span>') + edit +
+      (loc && who ? '<div class="note loc-by">' + t('by') + ' ' + esc(who) + (when ? ' &middot; ' + esc(when) : '') + '</div>' : '');
+  }
+  function setLocModal(id, name, cur) {
+    openModal('<h2>' + svg('pin') + ' ' + t('Location of') + ' ' + esc(name) + '</h2>' +
+      '<div class="field"><label>' + t('Physical location') + '</label><input id="locInput" value="' + esc(cur || '') +
+      '" placeholder="e.g. Sakina, near the mosque"></div>' +
+      '<p class="note">' + t('Your name is saved with the location, and the old one is kept in the history below.') + '</p>' +
+      '<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="ghost" data-action="closeModal">' + t('Cancel') + '</button>' +
+      '<button class="btn" data-action="setLocGo" data-id="' + id + '">' + t('Save location') + '</button></div>' +
+      '<div id="locHist" style="margin-top:14px"><div class="note">' + t('Loading') + '...</div></div>');
+    api('agent_location_history', { qs: '&agentId=' + encodeURIComponent(id) }).then(function (d) {
+      var box = elById('locHist'); if (!box) return;
+      var items = d.items || [];
+      box.innerHTML = items.length
+        ? '<h3 style="margin:0 0 6px;font-size:14px">' + t('Location history') + '</h3>' +
+          '<div class="tablewrap"><table><thead><tr><th>' + t('When') + '</th><th>' + t('By') + '</th><th>' + t('Location') + '</th></tr></thead><tbody>' +
+          items.map(function (h) {
+            return '<tr><td>' + esc(String(h.at || '').slice(0, 16)) + '</td><td>' + esc(h.by_name || h.by_user) + '</td><td>' +
+              esc(h.new_loc) + (h.old_loc ? '<div class="note">' + t('was') + ': ' + esc(h.old_loc) + '</div>' : '') + '</td></tr>';
+          }).join('') + '</tbody></table></div>'
+        : '<p class="note">' + t('No edits recorded yet.') + '</p>';
+    }).catch(function () { var box = elById('locHist'); if (box) box.innerHTML = ''; });
   }
   /* Fast path: swap the tapped chip in place. NEVER reloads the page or loses
    * the user's position - the row stays where it is with a fresh green chip. */
@@ -8042,8 +8195,18 @@
     }
     if (a === 'pipeDownload') { pipeDownload(); return; }
     if (a === 'wrDownload') { wrDownload(); return; }
-    if (a === 'setLoc') { setLocModal(node.getAttribute('data-id'), node.getAttribute('data-name')); return; }
-    if (a === 'setLocGo') { api('agent_location_set', { body: { agentId: Number(node.getAttribute('data-id')), location: elById('locInput').value } }).then(function () { closeModal(); toast('Location saved', 'ok'); renderTab(); }).catch(function (e2) { toast(e2.message, 'err'); }); return; }
+    if (a === 'unservedUpload') { unservedUpload(); return; }
+    if (a === 'unservedMonth') { state._unsMonth = node.getAttribute('data-v'); unservedLoad(state._unsMonth); return; }
+    if (a === 'unservedExcel') { unservedExcel(); return; }
+    if (a === 'unservedErase') {
+      var um = node.getAttribute('data-v');
+      if (!window.confirm(t('Remove the unserved list for') + ' ' + monthText(um) + '? ' + t('Every BDO stops seeing it.'))) return;
+      api('unserved_erase', { body: { month: um } }).then(function () { state._unsMonth = ''; toast(t('Removed'), 'ok'); unservedLoad(''); })
+        .catch(function (e) { toast(e.message, 'err'); });
+      return;
+    }
+    if (a === 'setLoc') { setLocModal(node.getAttribute('data-id'), node.getAttribute('data-name'), node.getAttribute('data-loc')); return; }
+    if (a === 'setLocGo') { api('agent_location_set', { body: { agentId: Number(node.getAttribute('data-id')), location: elById('locInput').value } }).then(function (r) { closeModal(); toast(r.changed ? t('Location saved') : t('No change - that is already the location'), 'ok'); if (r.changed) renderTab(); }).catch(function (e2) { toast(e2.message, 'err'); }); return; }
     if (a === 'togglePw') { var pi = elById(node.getAttribute('data-for')); if (pi) pi.type = pi.type === 'password' ? 'text' : 'password'; return; }
     if (a === 'locExport') { locExport(); return; }
     if (a === 'drSave') { drSave(); return; }

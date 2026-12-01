@@ -656,6 +656,7 @@ try {
           'accelClaim' => isset($claims[$id]) ? $claims[$id] : null,
           'id' => $id, 'acc' => $r['acc'], 'name' => $r['name'], 'phone' => $r['phone'],
           'branch' => $r['branch'], 'physical_location' => $r['physical_location'],
+          'locBy' => (string)$r['loc_by'], 'locByName' => loc_by_name($r['loc_by']), 'locAt' => (string)$r['loc_at'],
           'kpi' => isset($kpiMap[$id]) ? $kpiMap[$id] : new stdClass(),
           'actStatus' => strtoupper((string)$r['act_current']),
           'actPrev' => strtoupper((string)$r['act_prev']),
@@ -756,6 +757,7 @@ try {
          * so the list decides what gets done - highest commission first, and
          * the ones carrying nothing at the bottom. */
         $q = db()->prepare("SELECT a.id, a.acc, a.name, a.phone, a.branch, a.station, a.physical_location,
+                                   a.loc_by, a.loc_at,
                                    a.act_current, a.act_prev, a.act_month, a.act_base_month,
                                    COALESCE(h.commission, 0) commission"
                            . " FROM agents a LEFT JOIN high_earners h ON h.acc = a.acc
@@ -821,6 +823,8 @@ try {
         $a['lastTx'] = isset($lastTx[$id]) ? $lastTx[$id] : '';
         $a['wontReturn'] = isset($wr[$id]);
         $a['band'] = he_band($a['acc']); /* LIST A..E, or F */
+        $a['locBy'] = (string)$a['loc_by']; $a['locByName'] = loc_by_name($a['loc_by']); $a['locAt'] = (string)$a['loc_at'];
+        unset($a['loc_by'], $a['loc_at']);
         unset($a['act_current'], $a['act_month'], $a['act_prev'], $a['act_base_month']);
       }
       unset($a);
@@ -1073,7 +1077,7 @@ try {
                      'agentLoc' => (string)$agent['physical_location']));
         }
         if ($loc !== '') {
-          db()->prepare('UPDATE agents SET physical_location = ? WHERE id = ?')->execute(array($loc, $agentId));
+          set_agent_location($agentId, $loc, $u['username']);
         } elseif (trim((string)$agent['physical_location']) === '') {
           fail('Physical location required before marking served', 400,
                array('needLocation' => true, 'receiptRule' => $rule, 'partnerServed' => $partnerServed));
@@ -1124,9 +1128,7 @@ try {
                array('needProof' => true, 'agentLoc' => ''));
         }
         if ($img !== '') $proofFile = save_proof_image($img);
-        if ($wakeLoc !== '') {
-          db()->prepare('UPDATE agents SET physical_location = ? WHERE id = ?')->execute(array($wakeLoc, $agentId));
-        }
+        if ($wakeLoc !== '') set_agent_location($agentId, $wakeLoc, $u['username']);
       }
 
       /* already done by someone? */
@@ -1411,6 +1413,7 @@ try {
                      VALUES (?,?,?,?,?,?, "ACTIVE", ?)')
           ->execute(array($acc, $name, $phone, $branch, (string)$u['station'], $loc, $month));
       $agentId = (int)db()->lastInsertId();
+      set_agent_location($agentId, $loc, $u['username'], true);
       db()->prepare('INSERT IGNORE INTO base (month, bdo, agent_id, kind) VALUES (?,?,?, "new")')
           ->execute(array($month, $u['username'], $agentId));
       /* the recruit counts as HIS activeness credit (reversible like any live mark) */
@@ -1498,6 +1501,7 @@ try {
                        VALUES (?,?,?,?,?,?, "ACTIVE", ?)')
             ->execute(array($acc, $rec['name'], $rec['phone'], $rec['branch'], (string)$u['station'], $loc, $month));
         $agentId = (int)db()->lastInsertId();
+        set_agent_location($agentId, $loc, $u['username'], true);
         db()->prepare('INSERT IGNORE INTO base (month, bdo, agent_id, kind) VALUES (?,?,?, "new")')
             ->execute(array($month, $rec['bdo'], $agentId));
         db()->prepare('INSERT INTO agent_month_kpi (month, agent_id, kpi, bdo, source) VALUES (?,?, "active", ?, "bdo")')
@@ -1558,6 +1562,7 @@ try {
                      VALUES (?,?,?,?,?,?, "ACTIVE", ?)')
           ->execute(array($acc, $name, $phone, $branch, (string)$u['station'], $loc, $month));
       $agentId = (int)db()->lastInsertId();
+      set_agent_location($agentId, $loc, $u['username'], true);
       /* his round, straight away - he brought him in */
       db()->prepare('DELETE FROM base WHERE month = ? AND agent_id = ?')->execute(array($month, $agentId));
       db()->prepare('INSERT INTO base (month, bdo, agent_id, kind) VALUES (?,?,?, "new")')
@@ -2420,7 +2425,11 @@ try {
 
       $findAgent = db()->prepare('SELECT id FROM agents WHERE acc = ?');
       $insAgent = db()->prepare('INSERT INTO agents (acc, name, phone, branch, physical_location, partner, station) VALUES (?,?,?,?,?,?,?)');
+      /* loc_by/loc_at come FIRST: MySQL assigns left to right, so they still
+       * see the old location. A file that changes it is stamped as the file. */
       $updAgent = db()->prepare('UPDATE agents SET
+          loc_at = IF(? <> "" AND ? <> physical_location, NOW(), loc_at),
+          loc_by = IF(? <> "" AND ? <> physical_location, "file", loc_by),
           name = IF(? = "", name, ?), phone = IF(? = "", phone, ?), branch = IF(? = "", branch, ?),
           physical_location = IF(? = "", physical_location, ?), partner = ?, station = IF(? = "", station, ?) WHERE id = ?');
       $insSvc = db()->prepare('INSERT INTO service_history
@@ -2722,7 +2731,7 @@ try {
         $found = $findAgent->fetch();
         if ($found) {
           $id = (int)$found['id'];
-          $updAgent->execute(array($r['name'],$r['name'],$r['phone'],$r['phone'],$r['branch'],$r['branch'],$r['location'],$r['location'],$r['partner'],$r['station'],$r['station'],$id));
+          $updAgent->execute(array($r['location'],$r['location'],$r['location'],$r['location'],$r['name'],$r['name'],$r['phone'],$r['phone'],$r['branch'],$r['branch'],$r['location'],$r['location'],$r['partner'],$r['station'],$r['station'],$id));
         } else {
           $insAgent->execute(array($r['acc'],$r['name'],$r['phone'],$r['branch'],$r['location'],$r['partner'],$r['station']));
           $id = (int)db()->lastInsertId();
@@ -5987,10 +5996,126 @@ try {
       $agentId = (int)bval('agentId');
       $loc = trim((string)bval('location'));
       if ($loc === '') fail('Type the physical location');
-      $r = db()->prepare('UPDATE agents SET physical_location = ? WHERE id = ?');
-      $r->execute(array($loc, $agentId));
-      audit($u['id'], 'location_set', 'agent=' . $agentId);
-      respond(array('ok' => true));
+      if (mb_strlen($loc) < 3) fail('Describe the place properly - a few words a colleague can follow');
+      $ck = db()->prepare('SELECT id FROM agents WHERE id = ?');
+      $ck->execute(array($agentId));
+      if (!$ck->fetch()) fail('No such agent', 404);
+      /* ANY officer may correct ANY agent's location (v1.99) - the one who
+       * stands in front of the shop knows best. Who did it is stamped on the
+       * agent and every change is logged, so nothing is lost. */
+      $changed = set_agent_location($agentId, $loc, $u['username']);
+      if ($changed) audit($u['id'], 'location_set', 'agent=' . $agentId);
+      respond(array('ok' => true, 'changed' => $changed, 'locBy' => $u['username'], 'locByName' => (string)$u['name']));
+    }
+
+    /* every change ever made to one agent's location, newest first */
+    case 'agent_location_history': {
+      $u = require_auth();
+      if (!can($u, 'mybase', 'v') && !can($u, 'agents', 'v')) fail('No access', 403);
+      $agentId = (int)($_GET['agentId'] ?? 0);
+      $q = db()->prepare('SELECT l.old_loc, l.new_loc, l.by_user, COALESCE(us.name, l.by_user) by_name, l.at
+                          FROM agent_location_log l LEFT JOIN users us ON us.username = l.by_user
+                          WHERE l.agent_id = ? ORDER BY l.at DESC, l.id DESC LIMIT 50');
+      $q->execute(array($agentId));
+      respond(array('items' => $q->fetchAll()));
+    }
+
+    /* ================= LAST MONTH'S UNSERVED (v1.99) =================
+     *
+     * At the start of each month the OM uploads the Excel of transacting
+     * agents nobody served last month: acc number, acc name, branch and
+     * activation status. Each BDO sees the ones in HIS branches (the OM's
+     * branch assignment), with whether anyone has served them yet this month.
+     * One list per month; uploading the same month again replaces it.
+     */
+    case 'unserved_upload': {
+      $u = require_auth(); require_manager($u);
+      $month = trim((string)bval('month'));
+      if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) fail('Which month were they unserved? (YYYY-MM)');
+      $rows = bval('rows', array());
+      if (!is_array($rows) || !count($rows)) fail('No rows provided');
+      $clean = array(); $seen = array();
+      foreach ($rows as $raw) {
+        if (!is_array($raw)) continue;
+        $idx = row_index($raw);
+        $acc = trim((string)pick($idx, array('Acc Number','Account Number','AGENT ACC','Agent Account','Agent Acc No','acc no','account','acc','agentacc')));
+        if ($acc === '' || isset($seen[$acc])) continue;
+        $seen[$acc] = true;
+        $clean[] = array(
+          mb_substr($acc, 0, 64),
+          mb_substr(trim((string)pick($idx, array('Acc Name','Account Name','AgentName','Agent Name','name'))), 0, 255),
+          mb_substr(trim((string)pick($idx, array('Branch','Branch Name','branchname'))), 0, 128),
+          mb_substr(strtoupper(trim((string)pick($idx, array('Activation Status','Activation','Activeness','Active Status','Status','act status')))), 0, 32),
+        );
+      }
+      if (!$clean) fail('No usable rows - the sheet needs an Acc Number column (with Acc Name, Branch and Activation Status)');
+      $pdo = db();
+      $pdo->beginTransaction();
+      try {
+        $pdo->prepare('DELETE FROM unserved_agents WHERE month = ?')->execute(array($month));
+        $ins = $pdo->prepare('INSERT INTO unserved_agents (month, acc, name, branch, act_status, by_user) VALUES (?,?,?,?,?,?)');
+        foreach ($clean as $c) $ins->execute(array($month, $c[0], $c[1], $c[2], $c[3], $u['username']));
+        $pdo->commit();
+      } catch (Exception $e) { $pdo->rollBack(); throw $e; }
+      audit($u['id'], 'unserved_upload', $month . ': ' . count($clean) . ' agents');
+      respond(array('ok' => true, 'month' => $month, 'count' => count($clean)));
+    }
+
+    case 'unserved_erase': {
+      $u = require_auth(); require_manager($u);
+      $month = trim((string)bval('month'));
+      if (!preg_match('/^\d{4}-\d{2}$/', $month)) fail('Which month?');
+      $d = db()->prepare('DELETE FROM unserved_agents WHERE month = ?');
+      $d->execute(array($month));
+      audit($u['id'], 'unserved_erase', $month . ': ' . $d->rowCount() . ' rows');
+      respond(array('ok' => true, 'removed' => $d->rowCount()));
+    }
+
+    case 'unserved_get': {
+      $u = require_auth();
+      $mgr = is_manager($u);
+      if (!$mgr && !can($u, 'mybase', 'v')) fail('No access', 403);
+      $months = array();
+      foreach (db()->query('SELECT month, COUNT(*) n, MAX(at) at FROM unserved_agents GROUP BY month ORDER BY month DESC LIMIT 24')->fetchAll() as $r) {
+        $months[] = array('month' => $r['month'], 'count' => (int)$r['n'], 'at' => (string)$r['at']);
+      }
+      $month = trim((string)($_GET['month'] ?? ''));
+      if (!preg_match('/^\d{4}-\d{2}$/', $month)) $month = $months ? $months[0]['month'] : '';
+      $now = open_month();
+      /* a BDO sees his own branches only - the ones the OM assigned him */
+      $myBranches = array();
+      if (!$mgr) {
+        $bq = db()->prepare('SELECT branch FROM bdo_branches WHERE bdo = ? ORDER BY branch');
+        $bq->execute(array($u['username']));
+        foreach ($bq->fetchAll() as $r) $myBranches[] = (string)$r['branch'];
+      }
+      $items = array();
+      if ($month !== '' && ($mgr || $myBranches)) {
+        $sql = 'SELECT un.acc, un.name, un.branch, un.act_status,
+                       a.id agent_id, a.phone, a.physical_location, a.loc_by, a.loc_at, a.act_current,
+                       (SELECT k.bdo FROM agent_month_kpi k WHERE k.agent_id = a.id AND k.month = ? AND k.kpi = "served" LIMIT 1) served_by
+                FROM unserved_agents un LEFT JOIN agents a ON a.acc = un.acc
+                WHERE un.month = ?';
+        $vals = array($now, $month);
+        if (!$mgr) {
+          $sql .= ' AND LOWER(TRIM(un.branch)) IN (SELECT LOWER(TRIM(bb.branch)) FROM bdo_branches bb WHERE bb.bdo = ?)';
+          $vals[] = $u['username'];
+        }
+        $sql .= ' ORDER BY un.branch, un.name';
+        $q = db()->prepare($sql);
+        $q->execute($vals);
+        foreach ($q->fetchAll() as $r) {
+          $items[] = array(
+            'acc' => $r['acc'], 'name' => $r['name'], 'branch' => $r['branch'], 'actStatus' => $r['act_status'],
+            'id' => $r['agent_id'] !== null ? (int)$r['agent_id'] : 0,
+            'phone' => (string)$r['phone'], 'physical_location' => (string)$r['physical_location'],
+            'locBy' => (string)$r['loc_by'], 'locByName' => loc_by_name($r['loc_by']), 'locAt' => (string)$r['loc_at'],
+            'servedBy' => (string)$r['served_by'], 'servedByName' => $r['served_by'] ? loc_by_name($r['served_by']) : '',
+          );
+        }
+      }
+      respond(array('month' => $month, 'months' => $months, 'openMonth' => $now, 'manager' => $mgr,
+                    'branches' => $myBranches, 'items' => $items));
     }
 
     /* OM/MD: every agent with a known physical location (any time, all history). */

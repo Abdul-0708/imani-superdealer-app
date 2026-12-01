@@ -10,7 +10,7 @@ date_default_timezone_set('Africa/Dar_es_Salaam');
 /* Bumped with every release. The browser compares it against its own copy and
  * warns loudly if only SOME files were uploaded (the classic half-deploy that
  * makes buttons mysteriously stop working). */
-define('APP_VERSION', '1.98.1');
+define('APP_VERSION', '1.99.0');
 ini_set('display_errors', '0');
 
 function respond($data, $status = 200) {
@@ -277,6 +277,46 @@ function require_perm($user, $module, $level) {
 function audit($userId, $action, $detail = '') {
   db()->prepare('INSERT INTO audit (user_id, action, detail) VALUES (?,?,?)')
       ->execute(array($userId, $action, mb_substr($detail, 0, 500)));
+}
+
+/*
+ * THE ONE WAY AN AGENT'S LOCATION CHANGES (v1.99). Saves the text, stamps
+ * who entered it and when (agents.loc_by / loc_at), and keeps the old and
+ * new text in agent_location_log so any edit can be traced back. The same
+ * text again changes nothing. $isNew = the agent row was just created with
+ * this location already in it.
+ */
+/* the name to print for whoever entered a location: a user's real name,
+ * "Performance file" for the office file, blank when nobody is known */
+function loc_by_name($username) {
+  static $map = null;
+  $username = (string)$username;
+  if ($username === '') return '';
+  if ($username === 'file') return 'Performance file';
+  if ($map === null) {
+    $map = array();
+    foreach (db()->query('SELECT username, name FROM users')->fetchAll() as $r) $map[$r['username']] = (string)$r['name'];
+  }
+  return isset($map[$username]) && $map[$username] !== '' ? $map[$username] : $username;
+}
+
+function set_agent_location($agentId, $loc, $username, $isNew = false) {
+  $loc = mb_substr(trim((string)$loc), 0, 255);
+  if ($loc === '' || !$agentId) return false;
+  $old = '';
+  if (!$isNew) {
+    $q = db()->prepare('SELECT physical_location FROM agents WHERE id = ?');
+    $q->execute(array($agentId));
+    $r = $q->fetch();
+    if (!$r) return false;
+    $old = trim((string)$r['physical_location']);
+    if ($old === $loc) return false;
+  }
+  db()->prepare('UPDATE agents SET physical_location = ?, loc_by = ?, loc_at = NOW() WHERE id = ?')
+      ->execute(array($loc, (string)$username, $agentId));
+  db()->prepare('INSERT INTO agent_location_log (agent_id, old_loc, new_loc, by_user) VALUES (?,?,?,?)')
+      ->execute(array($agentId, mb_substr($old, 0, 255), $loc, (string)$username));
+  return true;
 }
 
 /* ---------- months ---------- */

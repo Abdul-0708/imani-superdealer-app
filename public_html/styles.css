@@ -1405,3 +1405,7 @@ body.light :where(#view) :where(input,select,textarea):not(.panel *):not(.card *
 .race-banner span{flex:1 1 220px}
 .race-banner button{flex:0 0 auto}
 .race-banner.on{background:var(--accent-soft,rgba(255,140,26,.12));color:var(--fire2)}
+/* the location cell: who entered it, and the edit button (v1.99) */
+.loc-edit{margin-left:6px;padding:2px 8px;font-size:12px;vertical-align:middle}
+.loc-edit svg{width:12px;height:12px}
+.loc-by{font-size:11px;margin-top:2px;opacity:.85}

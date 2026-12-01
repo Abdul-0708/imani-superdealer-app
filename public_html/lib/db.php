@@ -498,6 +498,49 @@ function upgrade_schema($pdo) {
     schema_v36_apply($pdo);
     $pdo->prepare('UPDATE app_settings SET value = "36" WHERE name = "schema_version"')->execute();
   }
+  if ($ver < 37) {
+    schema_v37_apply($pdo);
+    $pdo->prepare('UPDATE app_settings SET value = "37" WHERE name = "schema_version"')->execute();
+  }
+}
+
+/*
+ * v37: WHO PUT THE LOCATION THERE, AND LAST MONTH'S UNSERVED.
+ *
+ * agents.loc_by / loc_at: the officer who last entered or edited the agent's
+ * physical location, and when. agent_location_log keeps every change (old
+ * and new text) so a location can always be traced back.
+ *
+ * unserved_agents: the OM's upload at the start of each month - the
+ * transacting agents nobody served last month. One list per month (the month
+ * they went unserved); each BDO sees the rows in his own branches.
+ */
+function schema_v37_apply($pdo) {
+  foreach (array('ALTER TABLE agents ADD COLUMN loc_by VARCHAR(64) NOT NULL DEFAULT ""',
+                 'ALTER TABLE agents ADD COLUMN loc_at DATETIME NULL') as $sql) {
+    try { $pdo->exec($sql); } catch (Exception $e) { /* exists */ }
+  }
+  $pdo->exec("CREATE TABLE IF NOT EXISTS agent_location_log (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    agent_id INT NOT NULL,
+    old_loc VARCHAR(255) NOT NULL DEFAULT '',
+    new_loc VARCHAR(255) NOT NULL DEFAULT '',
+    by_user VARCHAR(64) NOT NULL,
+    at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_loclog_agent (agent_id, at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $pdo->exec("CREATE TABLE IF NOT EXISTS unserved_agents (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    month CHAR(7) NOT NULL,
+    acc VARCHAR(64) NOT NULL,
+    name VARCHAR(255) NOT NULL DEFAULT '',
+    branch VARCHAR(128) NOT NULL DEFAULT '',
+    act_status VARCHAR(32) NOT NULL DEFAULT '',
+    by_user VARCHAR(64) NOT NULL DEFAULT '',
+    at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_unserved (month, acc),
+    INDEX idx_unserved_branch (month, branch)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 }
 
 /*
