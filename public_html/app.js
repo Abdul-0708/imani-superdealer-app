@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '1.99.0';
+  var APP_VERSION = '2.0.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -924,6 +924,8 @@
     { key: 'race',        label: 'Txn Acceleration', icon: 'zap' },
     /* last month's unserved transacting agents (v1.99) */
     { key: 'unserved',    label: 'Unserved Last Month', icon: 'alert' },
+    /* the bank's own daily servicing file (v2.0) */
+    { key: 'crdb',        label: 'CRDB Daily',  icon: 'chart' },
     { key: 'performance', label: 'Performance', icon: 'percent' },
     { key: 'reports',     label: 'Reports',     icon: 'upload' },
     { key: 'bdos',        label: 'Team',        icon: 'users' },
@@ -1209,6 +1211,7 @@
       if (m.key === 'dashboard' && (can('dashboard', 'v') || can('mybase', 'v'))) out.push(m);
       if (m.key === 'race' && (isManager() || can('mybase', 'v'))) out.push(m);
       if (m.key === 'unserved' && (isManager() || can('mybase', 'v'))) out.push(m);
+      if (m.key === 'crdb' && (isManager() || can('mybase', 'v'))) out.push(m);
       /* the officer window - the team leader above all, since approving route
        * plans and float shortages is his job */
       if (m.key === 'bdos' && (isManager() || (!isFieldUser() && can('reports', 'v')))) out.push(m);
@@ -1263,7 +1266,7 @@
    * B..."), so the bar gets its own short forms. Same destination, fewer
    * letters - a truncated label teaches nobody anything. */
   var BOTNAV_SHORT = {
-    mybase: 'My Base', daily: 'Report', agents: 'Agents', dashboard: 'Home', race: 'Txn Acc', unserved: 'Unserved',
+    mybase: 'My Base', daily: 'Report', agents: 'Agents', dashboard: 'Home', race: 'Txn Acc', unserved: 'Unserved', crdb: 'CRDB',
     bdos: 'BDOs', inbox: 'Messages', upload: 'Upload',
     targets: 'Targets', commission: 'Commission', data: 'Settings'
   };
@@ -1405,6 +1408,7 @@
     else if (key === 'followup') viewFollowup(v);
     else if (key === 'race') viewRace(v);
     else if (key === 'unserved') viewUnserved(v);
+    else if (key === 'crdb') viewCrdb(v);
     else if (key === 'fuel') viewFuel(v);
     else if (key === 'mybase') viewMyBase(v);
     else if (key === 'daily') viewDaily(v);
@@ -2537,6 +2541,387 @@
         unservedLoad(d.month);
       }).catch(function (e) { if (box) box.innerHTML = '<span class="err">' + esc(e.message) + '</span>'; });
     });
+  }
+  /*
+   * ===================== CRDB DAILY (v2.0) =====================
+   * The bank's own servicing file, mailed every morning: every till's float
+   * to every agent this month and yesterday, and the mapped agents nobody
+   * served yet. The OM uploads it; everybody sees where we stand, each till's
+   * share, each BDO's tills and branches, and who is still not served.
+   */
+  function crdbMoney(n) {
+    n = Number(n) || 0;
+    var a = Math.abs(n);
+    if (a >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+    if (a >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+    if (a >= 1e3) return Math.round(n / 1e3) + 'K';
+    return fmt(n);
+  }
+  function crdbPct(a, b) { return b > 0 ? Math.round(a / b * 1000) / 10 : 0; }
+  function crdbDayText(d) {
+    if (!d) return '';
+    var x = new Date(d + 'T00:00:00');
+    return isNaN(x) ? d : x.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  }
+  /* any Excel date the sheet may hold -> YYYY-MM-DD, or '' */
+  function crdbYmd(v) {
+    if (v === '' || v == null) return '';
+    if (typeof v === 'number' && v > 20000 && v < 80000 && window.XLSX && XLSX.SSF) {
+      var p = XLSX.SSF.parse_date_code(v);
+      return p ? p.y + '-' + String(p.m).padStart(2, '0') + '-' + String(p.d).padStart(2, '0') : '';
+    }
+    if (v instanceof Date && !isNaN(v)) return v.getFullYear() + '-' + String(v.getMonth() + 1).padStart(2, '0') + '-' + String(v.getDate()).padStart(2, '0');
+    var s = String(v).trim(), m;
+    if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return m[1] + '-' + m[2] + '-' + m[3];
+    if ((m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})/))) return m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
+    return '';
+  }
+  function crdbNorm(k) { return String(k == null ? '' : k).toLowerCase().replace(/[^a-z0-9]/g, ''); }
+  /* a sheet as objects keyed by normalised header, the header row found by its names */
+  function crdbRows(ws, must) {
+    var aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+    for (var i = 0; i < Math.min(aoa.length, 30); i++) {
+      var h = aoa[i].map(crdbNorm);
+      if (must.every(function (k) { return h.indexOf(k) >= 0; })) {
+        var out = [];
+        for (var j = i + 1; j < aoa.length; j++) {
+          var o = {}, any = false;
+          h.forEach(function (k, c) { if (k) { o[k] = aoa[j][c]; if (aoa[j][c] !== '') any = true; } });
+          if (any) out.push(o);
+        }
+        return { rows: out, aoa: aoa, at: i };
+      }
+    }
+    return { rows: [], aoa: aoa, at: -1 };
+  }
+  /* the whole CRDB workbook -> what crdb_upload takes, plus a proposed day */
+  function crdbParse(wb) {
+    var names = wb.SheetNames;
+    var sName = names.filter(function (n) { return /served/i.test(n) && !/un\s*served|not\s*served/i.test(n); })[0];
+    var uName = names.filter(function (n) { return /un\s*served|not\s*served/i.test(n); })[0];
+    var sr = null;
+    [sName].concat(names).forEach(function (n) {
+      if (sr || !n) return;
+      var r = crdbRows(wb.Sheets[n], ['sa', 'agent', 'mvalue']);
+      if (r.rows.length) sr = r;
+    });
+    if (!sr) throw new Error(t('No sheet with SA, AGENT and M_VALUE columns - is this the CRDB servicing file?'));
+    var num = function (v) { var n = Number(String(v).replace(/[^0-9.\-]/g, '')); return isNaN(n) ? 0 : n; };
+    var yDay = '';
+    var served = sr.rows.map(function (r) {
+      var d = crdbYmd(r.ytransdate);
+      if (d && d > yDay) yDay = d;
+      return { pos: String(r.sa).trim(), acc: String(r.agent).trim(), name: String(r.agentname || '').trim(),
+        mv: num(r.mvalue), mvol: num(r.mvol), yv: num(r.yvalue), yvol: num(r.yvol),
+        ov: num(r.mservedvalue), ovol: num(r.mservedvol), iv: num(r.mreceivedvalue), ivol: num(r.mreceivedvol) };
+    }).filter(function (r) { return r.pos && r.acc; });
+    var unserved = [], mapped = 0, repDay = '';
+    if (uName) {
+      var ur = crdbRows(wb.Sheets[uName], ['agent', 'agentname']);
+      unserved = ur.rows.map(function (r) {
+        var d = crdbYmd(r.reportdate); if (d && d > repDay) repDay = d;
+        return { acc: String(r.agent).trim(), name: String(r.agentname || '').trim() };
+      }).filter(function (r) { return r.acc; });
+      /* the bank's own summary line: TOTAL MAPPED AGENTS */
+      for (var i = 0; i < Math.min(ur.aoa.length, 10); i++) {
+        var c = ur.aoa[i].map(crdbNorm).indexOf('totalmappedagents');
+        if (c >= 0 && ur.aoa[i + 1]) { mapped = num(ur.aoa[i + 1][c]); break; }
+      }
+    }
+    /* the report covers yesterday: the newest Y_TRANSDATE, else the day before REPORT_DATE */
+    var day = yDay;
+    if (!day && repDay) { var x = new Date(repDay + 'T12:00:00'); x.setDate(x.getDate() - 1); day = crdbYmd(x); }
+    var tot = { yv: 0, yvol: 0, mv: 0, mvol: 0 }, yA = {}, mA = {};
+    served.forEach(function (r) {
+      tot.yv += r.yv; tot.yvol += r.yvol; tot.mv += r.mv; tot.mvol += r.mvol;
+      if (r.yvol > 0) yA[r.acc] = 1; if (r.mvol > 0) mA[r.acc] = 1;
+    });
+    tot.yAgents = Object.keys(yA).length; tot.mAgents = Object.keys(mA).length;
+    return { day: day, served: served, unserved: unserved, mapped: mapped || (tot.mAgents + unserved.length), tot: tot, hasUnserved: !!uName };
+  }
+  function crdbPick() {
+    var inp = elById('crdbFile'), box = elById('crdbPrev');
+    var f = inp && inp.files && inp.files[0];
+    if (!f || !box) return;
+    if (!xlsxReady()) return;
+    box.innerHTML = '<span class="note">' + t('Reading') + '...</span>';
+    var rd = new FileReader();
+    rd.onload = function (e) {
+      try {
+        var p = crdbParse(XLSX.read(new Uint8Array(e.target.result), { type: 'array' }));
+        state._crdbParsed = p;
+        box.innerHTML = '<div class="crdb-prev">' +
+          '<div class="field"><label>' + t('Report for (the day the float was served)') + '</label><input type="date" id="crdbDay" value="' + esc(p.day) + '"></div>' +
+          '<div class="note">' + fmt(p.served.length) + ' ' + t('till-agent rows') + ' &middot; ' +
+          t('yesterday') + ' <b>' + fmt(p.tot.yv) + ' TZS</b> / ' + fmt(p.tot.yvol) + ' ' + t('txns') + ' / ' + fmt(p.tot.yAgents) + ' ' + t('agents') + ' &middot; ' +
+          t('MTD') + ' <b>' + fmt(p.tot.mv) + ' TZS</b> / ' + fmt(p.tot.mvol) + ' ' + t('txns') + ' &middot; ' +
+          fmt(p.tot.mAgents) + ' / ' + fmt(p.mapped) + ' ' + t('agents served') + ' &middot; ' +
+          (p.hasUnserved ? fmt(p.unserved.length) + ' ' + t('not served') : '<span class="crdb-down">' + t('no Unserved Agents sheet') + '</span>') + '</div>' +
+          '<p class="note">' + t('Check these match the bank\'s mail, then save.') + '</p>' +
+          '<button class="btn" data-action="crdbSave">' + svg('upload') + ' ' + t('Save this day') + '</button></div>';
+      } catch (err) { state._crdbParsed = null; box.innerHTML = '<span class="err">' + esc(err.message) + '</span>'; }
+    };
+    rd.readAsArrayBuffer(f);
+  }
+  function crdbSave() {
+    var p = state._crdbParsed, box = elById('crdbPrev');
+    if (!p) { toast(t('Choose the CRDB file first'), 'warn'); return; }
+    var day = (elById('crdbDay') || {}).value || '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { toast(t('Pick the day the report is for'), 'warn'); return; }
+    if (box) box.innerHTML = '<span class="note">' + t('Saving') + '...</span>';
+    api('crdb_upload', { body: { day: day, served: p.served, unserved: p.unserved, mapped: p.mapped } }).then(function (d) {
+      state._crdbParsed = null;
+      var fi = elById('crdbFile'); if (fi) fi.value = '';
+      if (box) box.innerHTML = '<span class="pill ok">' + t('Saved') + ' ' + esc(crdbDayText(d.day)) + ': ' + fmt(d.servedRows) + ' ' + t('rows') + ', ' +
+        fmt(d.unserved) + ' ' + t('not served') + '</span>' +
+        (d.latest ? '' : ' <span class="note">' + t('An older day than the newest one saved: only its own day was filled, the month lists stay on the newest file.') + '</span>');
+      toast(t('CRDB file saved'), 'ok');
+      state._crdbMonth = d.month;
+      crdbLoad(d.month);
+    }).catch(function (e) { if (box) box.innerHTML = '<span class="err">' + esc(e.message) + '</span>'; });
+  }
+  function viewCrdb(v) {
+    var mgr = isManager();
+    v.innerHTML = '<h1 class="page-title">' + t('CRDB Daily') + '</h1>' +
+      '<p class="page-sub">' + (mgr
+        ? t('The bank\'s servicing file, every morning: where we stand on float, each till\'s share, each BDO, and who is still not served.')
+        : t('The bank\'s own record: your tills, and the agents in your branches it shows as served or not served this month.')) + '</p>' +
+      (mgr ? '<div class="panel"><h2>' + svg('upload') + t('Upload today\'s CRDB file') + '</h2>' +
+        '<p class="note">' + t('The Excel attached to the bank\'s daily mail (sheets Served Agents and Unserved Agents). The same day again replaces it.') + '</p>' +
+        '<div class="field"><label>' + t('Excel file') + '</label><input type="file" id="crdbFile" data-change="crdbPick" accept=".xlsx,.xls"></div>' +
+        '<div id="crdbPrev" style="margin-top:8px"></div></div>' : '') +
+      '<div id="crdbBox"><div class="note">' + t('Loading') + '...</div></div>';
+    crdbLoad(state._crdbMonth || '');
+  }
+  function crdbLoad(month) {
+    api('crdb_get', { qs: month ? '&month=' + encodeURIComponent(month) : '' }).then(function (d) {
+      state._crdb = d;
+      crdbPaint();
+    }).catch(function (e) { var b = elById('crdbBox'); if (b) b.innerHTML = errBox(e); });
+  }
+  function crdbPaint() {
+    var d = state._crdb, box = elById('crdbBox');
+    if (!d || !box) return;
+    box.innerHTML = crdbHtml(d);
+    var sb = elById('crdbSearch');
+    if (sb) {
+      sb.value = state._crdbQ || '';
+      var run = function () {
+        var q = sb.value.trim().toLowerCase();
+        state._crdbQ = sb.value;
+        box.querySelectorAll('tbody tr[data-s]').forEach(function (tr) {
+          tr.style.display = !q || tr.getAttribute('data-s').indexOf(q) >= 0 ? '' : 'none';
+        });
+      };
+      sb.addEventListener('input', run);
+      if (sb.value) run();
+    }
+  }
+  function crdbHtml(d) {
+    if (!(d.months || []).length) {
+      return '<div class="panel">' + emptyState('chart', t('No CRDB file yet'),
+        d.manager ? t('Upload the Excel from the bank\'s daily mail above.') : t('Your OM has not uploaded the bank\'s daily file yet.')) + '</div>';
+    }
+    var days = d.days || [], L = days[days.length - 1] || {}, P = days[days.length - 2] || null;
+    var chips = d.months.map(function (m) {
+      return '<button class="role-chip' + (m.month === d.month ? ' active' : '') + '" data-action="crdbMonth" data-v="' + esc(m.month) + '">' +
+        esc(monthText(m.month)) + '</button>';
+    }).join('');
+    var delta = function (now, before) {
+      if (!P) return '';
+      var x = now - before;
+      return ' &middot; <span class="' + (x >= 0 ? 'crdb-up' : 'crdb-down') + '">' + (x >= 0 ? '+' : '') + crdbMoney(x) + ' ' + t('vs day before') + '</span>';
+    };
+    var servedPct = crdbPct(L.mAgents, L.mapped);
+    var tiles = '<div class="grid cards dash-tiles crdb-tiles" style="margin-bottom:14px">' +
+      kpiTile('dollar', t('Yesterday float'), fmt(L.yValue) + ' TZS', null, null,
+        fmt(L.yVol) + ' ' + t('txns') + (P ? delta(L.yValue, P.yValue) : '')) +
+      kpiTile('chart', t('Month-to-date float'), fmt(L.mValue) + ' TZS', null, null,
+        fmt(L.mVol) + ' ' + t('txns') + ' &middot; ' + fmt(days.length) + ' ' + t('days in')) +
+      kpiTile('users', t('Served yesterday'), fmt(L.yAgents) + ' / ' + fmt(L.mAgents), L.yAgents, L.mAgents,
+        t('agents served yesterday, of those served this month')) +
+      kpiTile('check', t('Served this month'), fmt(L.mAgents) + ' / ' + fmt(L.mapped), L.mAgents, L.mapped,
+        t('of all agents mapped to us')) +
+      kpiTile('alert', t('Not served this month'), fmt(L.unserved), null, null,
+        '<span class="crdb-down">' + crdbPct(L.unserved, L.mapped) + '% ' + t('of mapped agents') + '</span>') +
+      kpiTile('zap', t('Idle yesterday'), fmt(Math.max(0, L.mAgents - L.yAgents)), null, null,
+        t('served this month, nothing yesterday')) +
+      '</div>';
+    var tab = state._crdbTab || 'tills';
+    if (!d.manager && tab === 'tills' && !(d.tills || []).length) tab = 'bdos';
+    var tabs = [['tills', t('Tills') + ' (' + (d.tills || []).length + ')'], ['bdos', d.manager ? t('BDOs') : t('Me')],
+      ['served', t('Served') + ' (' + fmt((d.served || []).length) + ')'], ['unserved', t('Not served') + ' (' + fmt((d.unserved || []).length) + ')']]
+      .map(function (x) {
+        return '<button class="role-chip' + (x[0] === tab ? ' active' : '') + '" data-action="crdbTab" data-v="' + x[0] + '">' + esc(x[1]) + '</button>';
+      }).join('');
+    var body = tab === 'tills' ? crdbTillsHtml(d) : tab === 'bdos' ? crdbBdosHtml(d) : tab === 'served' ? crdbServedHtml(d) : crdbUnservedHtml(d);
+    return '<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:10px">' + chips + '<div class="spacer"></div>' +
+      '<button class="ghost mini" data-action="crdbExcel">' + svg('download') + ' Excel</button>' +
+      (d.manager ? '<button class="ghost mini" data-action="crdbErase" data-v="' + esc(d.month) + '">' + t('Remove this month') + '</button>' : '') + '</div>' +
+      '<p class="note">' + t('As of') + ' <b>' + esc(crdbDayText(d.last)) + '</b>' +
+      (d.asOf && d.asOf !== d.last ? ' &middot; ' + t('month lists from') + ' ' + esc(crdbDayText(d.asOf)) : '') +
+      ' &middot; ' + fmt(servedPct) + '% ' + t('of mapped agents served') + '</p>' +
+      tiles + crdbTrendHtml(days) +
+      '<div class="role-chips" style="margin-top:14px">' + tabs + '</div>' + body;
+  }
+  /* yesterday's float, day by day: one bar per report day */
+  function crdbTrendHtml(days) {
+    if (days.length < 2) return '';
+    var max = Math.max.apply(null, days.map(function (x) { return x.yValue; })) || 1;
+    var bars = days.map(function (x) {
+      var h = Math.max(2, Math.round(x.yValue / max * 78));
+      return '<div class="crdb-bar" title="' + esc(crdbDayText(x.day) + ': ' + fmt(x.yValue) + ' TZS, ' + x.yVol + ' txns, ' + x.yAgents + ' agents') + '">' +
+        '<span class="v">' + crdbMoney(x.yValue) + '</span><i style="height:' + h + '%"></i><span class="d">' + esc(x.day.slice(8)) + '</span></div>';
+    }).join('');
+    return '<div class="panel"><h2>' + svg('chart') + t('Float served each day') + '</h2><div class="crdb-bars">' + bars + '</div></div>';
+  }
+  function crdbTillsHtml(d) {
+    var T = (d.tills || []).slice().sort(function (a, b) { return b.mValue - a.mValue || (a.pos < b.pos ? -1 : 1); });
+    var total = T.reduce(function (s, x) { return s + x.mValue; }, 0);
+    var last = d.last;
+    var rows = T.map(function (x) {
+      var share = crdbPct(x.mValue, total);
+      var st = !x.mVol ? '<span class="pill bad">' + t('Dead this month') + '</span>'
+        : !x.yVol ? '<span class="pill gold">' + t('Idle yesterday') + '</span>'
+        : '<span class="pill ok">' + t('Worked yesterday') + '</span>';
+      return '<tr data-s="' + esc((x.pos + ' ' + (x.label || '') + ' ' + (x.bdoName || '') + ' ' + (x.location || '')).toLowerCase()) + '">' +
+        '<td class="c-name"><b>' + esc(x.label || x.pos.slice(-3)) + '</b><div class="note">' + esc(x.pos) + '</div></td>' +
+        '<td class="c-meta" data-l="' + esc(t('Holder')) + '">' + esc(x.bdoName || '-') + (x.location ? '<div class="note">' + esc(x.location) + '</div>' : '') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Yesterday')) + '">' + (x.yValue ? fmt(x.yValue) + '<div class="note">' + x.yVol + ' ' + t('txns') + ', ' + x.yAgents + ' ' + t('agents') + '</div>' : '-') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('MTD float')) + '"><b>' + fmt(x.mValue) + '</b><div class="crdb-share"><i style="width:' + Math.min(100, share) + '%"></i></div>' +
+          '<div class="note">' + share + '% ' + t('of all') + '</div></td>' +
+        '<td class="c-meta" data-l="' + esc(t('Txns / agents')) + '">' + fmt(x.mVol) + ' / ' + fmt(x.agents) + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Out / back')) + '">' + crdbMoney(x.outValue) + ' / ' + crdbMoney(x.inValue) + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Status')) + '">' + st +
+          '<div class="note">' + (x.lastDay ? t('last') + ' ' + esc(x.lastDay.slice(5)) + ' &middot; ' : '') + x.activeDays + ' ' + t('days') + '</div></td>' +
+        (d.manager ? '<td><button class="ghost mini" data-action="crdbTillEdit" data-v="' + esc(x.pos) + '">' + t('Edit') + '</button></td>' : '') + '</tr>';
+    }).join('') || '<tr><td colspan="8">' + emptyState('chart', t('No tills'), d.manager ? t('Tills appear after the first upload.') : t('No till is assigned to you. Ask your OM.')) + '</td></tr>';
+    return '<div class="panel"><h2>' + svg('dollar') + t('Each till\'s contribution') + '</h2>' +
+      '<p class="note">' + t('Out = float given to agents; back = float agents gave the till. A till with nothing yesterday was idle.') + (last ? '' : '') + '</p>' +
+      (d.manager ? '<div class="row" style="margin-bottom:8px"><button class="ghost mini" data-action="crdbTillEdit" data-v="">+ ' + t('Add a till') + '</button></div>' : '') +
+      '<div class="tablewrap cardwrap"><table class="cardable"><thead><tr><th>' + t('Till') + '</th><th>' + t('Holder') + '</th><th>' + t('Yesterday') +
+      '</th><th>' + t('MTD float') + '</th><th>' + t('Txns / agents') + '</th><th>' + t('Out / back') + '</th><th>' + t('Status') + '</th>' +
+      (d.manager ? '<th></th>' : '') + '</tr></thead><tbody>' + rows + '</tbody>' +
+      (T.length ? '<tfoot><tr><th>' + t('Total') + '</th><th></th><th>' + fmt(T.reduce(function (s, x) { return s + x.yValue; }, 0)) + '</th><th>' + fmt(total) +
+        '</th><th>' + fmt(T.reduce(function (s, x) { return s + x.mVol; }, 0)) + '</th><th></th><th></th>' + (d.manager ? '<th></th>' : '') + '</tr></tfoot>' : '') +
+      '</table></div></div>';
+  }
+  function crdbBdosHtml(d) {
+    var B = (d.bdos || []).slice().sort(function (a, b) { return b.tillValue - a.tillValue || b.served - a.served; });
+    var rows = B.map(function (b) {
+      var all = b.served + b.unserved;
+      var cov = crdbPct(b.served, all);
+      return '<tr data-s="' + esc((b.name + ' ' + b.bdo + ' ' + b.tills.join(' ')).toLowerCase()) + '">' +
+        '<td class="c-name"><b>' + esc(b.name) + '</b><div class="note">' + (b.tills.length ? esc(b.tills.map(function (p) { return p.slice(-3); }).join(', ')) : t('no till')) + '</div></td>' +
+        '<td class="c-meta" data-l="' + esc(t('Till float MTD')) + '">' + (b.tills.length ? '<b>' + fmt(b.tillValue) + '</b><div class="note">' + fmt(b.tillVol) + ' ' + t('txns') + ', ' + fmt(b.tillAgents) + ' ' + t('agents') + '</div>' : '-') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Yesterday')) + '">' + (b.tills.length ? fmt(b.tillYValue) + '<div class="note">' + b.tillYVol + ' ' + t('txns') + '</div>' : '-') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Branch agents served')) + '">' + (all ? fmt(b.served) + ' / ' + fmt(all) +
+          ' <span class="tile-pct ' + pctBand(cov) + '">' + cov + '%</span><div class="note">' + crdbMoney(b.branchValue) + ' TZS</div>' : '<span class="note">' + t('no branch') + '</span>') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Not served')) + '">' + (all ? '<span class="' + (b.unserved ? 'crdb-down' : 'crdb-up') + '">' + fmt(b.unserved) + '</span>' : '-') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Ticks the bank confirms')) + '">' + (b.ticks ? fmt(b.ticksOk) + ' / ' + fmt(b.ticks) +
+          (b.ticks > b.ticksOk ? ' <span class="pill bad">' + fmt(b.ticks - b.ticksOk) + ' ' + t('not in the bank') + '</span>' : ' <span class="pill ok">' + t('all') + '</span>') : '-') + '</td></tr>';
+    }).join('') || '<tr><td colspan="6">' + emptyState('users', t('No BDOs'), '') + '</td></tr>';
+    return '<div class="panel"><h2>' + svg('users') + t('Each BDO against the bank') + '</h2>' +
+      '<p class="note">' + t('Till float: what his tills did. Branch agents: the agents in his branches the bank shows as served this month. Ticks: agents he ticked as served this month that the bank also shows.') + '</p>' +
+      '<div class="tablewrap cardwrap"><table class="cardable"><thead><tr><th>' + t('BDO') + '</th><th>' + t('Till float MTD') + '</th><th>' + t('Yesterday') +
+      '</th><th>' + t('Branch agents served') + '</th><th>' + t('Not served') + '</th><th>' + t('Ticks the bank confirms') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+  }
+  function crdbSearchBox(n) {
+    return n > 8 ? '<div class="field" style="margin-bottom:10px"><label>' + t('Search') + '</label><input id="crdbSearch" autocomplete="off" placeholder="' +
+      esc(t('name, acc, branch, BDO, till...')) + '"></div>' : '';
+  }
+  function crdbServedHtml(d) {
+    var S = d.served || [];
+    var rows = S.map(function (a, i) {
+      return '<tr data-s="' + esc((a.name + ' ' + a.acc + ' ' + a.branch + ' ' + a.bdoName + ' ' + a.tills).toLowerCase()) + '">' +
+        '<td class="c-meta" data-l="No.">' + (i + 1) + '</td>' +
+        '<td class="c-name">' + esc(a.name || '-') + '<div class="note">' + esc(a.acc) + '</div></td>' +
+        '<td class="c-meta" data-l="branch">' + esc(a.branch || '-') + (a.bdoName ? '<div class="note">' + esc(a.bdoName) + '</div>' : '') +
+          (a.id ? '' : '<div class="note">' + t('Not in the agent list') + '</div>') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('MTD float')) + '"><b>' + fmt(a.mValue) + '</b><div class="note">' + a.mVol + ' ' + t('txns') + '</div></td>' +
+        '<td class="c-meta" data-l="' + esc(t('Out / back')) + '">' + crdbMoney(a.outValue) + ' / ' + crdbMoney(a.inValue) + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Yesterday')) + '">' + (a.yValue ? '<span class="pill ok">' + fmt(a.yValue) + '</span>' : '-') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Tills')) + '">' + esc(a.tills.split(' ').map(function (p) { return p.slice(-3); }).join(', ')) + '</td>' +
+        '<td class="c-meta" data-l="phone">' + (a.phone ? telHtml(a.phone) : '-') + '</td></tr>';
+    }).join('') || '<tr><td colspan="8">' + emptyState('users', t('Nobody yet'), d.manager ? '' : t('No agent in your branches is served yet this month.')) + '</td></tr>';
+    return '<div class="panel"><h2>' + svg('check') + t('Served this month, by the bank') + ' (' + fmt(S.length) + ')</h2>' +
+      (!d.manager ? '<p class="note">' + t('Your branches') + ': ' + esc((d.branches || []).join(', ') || '-') + '</p>' : '') +
+      crdbSearchBox(S.length) +
+      '<div class="tablewrap cardwrap"><table class="cardable"><thead><tr><th>No.</th><th>' + t('Agent') + '</th><th>' + t('Branch') + '</th><th>' + t('MTD float') +
+      '</th><th>' + t('Out / back') + '</th><th>' + t('Yesterday') + '</th><th>' + t('Tills') + '</th><th>' + t('Phone') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+  }
+  function crdbUnservedHtml(d) {
+    var U = d.unserved || [];
+    var wrong = U.filter(function (a) { return a.tickedBy; }).length;
+    var rows = U.map(function (a, i) {
+      return '<tr data-s="' + esc((a.name + ' ' + a.acc + ' ' + a.branch + ' ' + a.bdoName).toLowerCase()) + '"' + (a.tickedBy ? ' class="crdb-wrong"' : '') + '>' +
+        '<td class="c-meta" data-l="No.">' + (i + 1) + '</td>' +
+        '<td class="c-name">' + esc(a.name || '-') + '<div class="note">' + esc(a.acc) + '</div></td>' +
+        '<td class="c-meta" data-l="branch">' + esc(a.branch || '-') + (a.bdoName ? '<div class="note">' + esc(a.bdoName) + '</div>' : '') + '</td>' +
+        '<td class="c-meta" data-l="phone">' + (a.phone ? telHtml(a.phone) : '-') + '</td>' +
+        '<td class="c-meta" data-l="location">' + (a.id ? locCellHtml({ id: a.id, name: a.name, physical_location: a.location }) : '<span class="note">' + t('Not in the agent list') + '</span>') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Last served by the bank')) + '">' + (a.lastDay ? esc(crdbDayText(a.lastDay)) : '<span class="note">' + t('not in our files') + '</span>') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('BDO tick')) + '">' + (a.tickedBy ? '<span class="pill bad">' + t('Ticked by') + ' ' + esc(a.tickedByName) + '</span><div class="note">' + t('bank shows nothing') + '</div>' : '-') + '</td></tr>';
+    }).join('') || '<tr><td colspan="7">' + emptyState('check', t('Nobody here'), t('Every agent is served this month.')) + '</td></tr>';
+    return '<div class="panel"><h2>' + svg('alert') + t('Not served this month, by the bank') + ' (' + fmt(U.length) + ')</h2>' +
+      '<p class="note">' + t('Serve these first.') + (wrong ? ' <span class="crdb-down">' + fmt(wrong) + ' ' + t('of them are ticked as served by a BDO, but the bank shows no transaction.') + '</span>' : '') +
+      (!d.manager ? ' ' + t('Your branches') + ': ' + esc((d.branches || []).join(', ') || '-') : '') + '</p>' +
+      (d.notInList ? '<p class="note">' + fmt(d.notInList) + ' ' + t('agents in the bank\'s file are not in our agent list, so they have no branch or BDO yet.') + '</p>' : '') +
+      crdbSearchBox(U.length) +
+      '<div class="tablewrap cardwrap"><table class="cardable"><thead><tr><th>No.</th><th>' + t('Agent') + '</th><th>' + t('Branch') + '</th><th>' + t('Phone') +
+      '</th><th>' + t('Location') + '</th><th>' + t('Last served by the bank') + '</th><th>' + t('BDO tick') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+  }
+  function crdbTillModal(pos) {
+    var d = state._crdb || {};
+    var x = (d.tills || []).filter(function (r) { return r.pos === pos; })[0] || { pos: '', label: '', bdo: '', location: '' };
+    var opts = '<option value="">' + t('Nobody') + '</option>' + (d.bdoChoices || []).map(function (b) {
+      return '<option value="' + esc(b.username) + '"' + (b.username === x.bdo ? ' selected' : '') + '>' + esc(b.name) + '</option>';
+    }).join('');
+    openModal('<h2>' + svg('dollar') + ' ' + (pos ? t('Till') + ' ' + esc(pos) : t('Add a till')) + '</h2>' +
+      (pos ? '' : '<div class="field"><label>' + t('POS number') + '</label><input id="ctPos" placeholder="01J7419652906"></div>') +
+      '<div class="field"><label>' + t('Short name') + '</label><input id="ctLabel" value="' + esc(x.label || '') + '" placeholder="' + esc(t('e.g. Till 05 - Kilombero')) + '"></div>' +
+      '<div class="field"><label>' + t('Held by (BDO)') + '</label><select id="ctBdo">' + opts + '</select></div>' +
+      '<div class="field"><label>' + t('Where it sits') + '</label><input id="ctLoc" value="' + esc(x.location || '') + '"></div>' +
+      '<div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px">' +
+      (pos ? '<button class="ghost" data-action="crdbTillRemove" data-v="' + esc(pos) + '">' + t('Remove') + '</button><div class="spacer"></div>' : '') +
+      '<button class="ghost" data-action="closeModal">' + t('Cancel') + '</button>' +
+      '<button class="btn" data-action="crdbTillSave" data-v="' + esc(pos) + '">' + t('Save') + '</button></div>');
+  }
+  function crdbTillSave(pos, remove) {
+    pos = pos || ((elById('ctPos') || {}).value || '').trim();
+    if (!pos) { toast(t('Type the POS number'), 'warn'); return; }
+    if (remove && !window.confirm(t('Remove till') + ' ' + pos + '? ' + t('It comes back if a later file shows it working.'))) return;
+    var body = remove ? { pos: pos, remove: true } : { pos: pos, label: elById('ctLabel').value, bdo: elById('ctBdo').value, location: elById('ctLoc').value };
+    api('crdb_till_set', { body: body }).then(function () { closeModal(); toast(t('Saved'), 'ok'); crdbLoad((state._crdb || {}).month || ''); })
+      .catch(function (e) { toast(e.message, 'err'); });
+  }
+  function crdbExcel() {
+    var d = state._crdb; if (!d || !d.month) { toast(t('Nothing to download'), 'warn'); return; }
+    if (!xlsxReady()) return;
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.days || []).map(function (x) {
+      return { 'Day': x.day, 'Yesterday float (TZS)': x.yValue, 'Yesterday txns': x.yVol, 'Agents served that day': x.yAgents,
+        'MTD float (TZS)': x.mValue, 'MTD txns': x.mVol, 'Served MTD': x.mAgents, 'Mapped': x.mapped, 'Not served MTD': x.unserved };
+    })), 'Days');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.tills || []).map(function (x) {
+      return { 'Till (POS)': x.pos, 'Name': x.label, 'Held by': x.bdoName, 'Location': x.location, 'Yesterday float': x.yValue, 'Yesterday txns': x.yVol,
+        'MTD float': x.mValue, 'MTD txns': x.mVol, 'Agents': x.agents, 'Float out': x.outValue, 'Float back': x.inValue,
+        'Days worked': x.activeDays, 'Last worked': x.lastDay };
+    })), 'Tills');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.bdos || []).map(function (b) {
+      return { 'BDO': b.name, 'Tills': b.tills.join(' '), 'Till float MTD': b.tillValue, 'Till txns MTD': b.tillVol, 'Till float yesterday': b.tillYValue,
+        'Branch agents served': b.served, 'Branch agents not served': b.unserved, 'Branch float MTD': b.branchValue,
+        'Served ticks': b.ticks, 'Ticks the bank confirms': b.ticksOk };
+    })), 'BDOs');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.served || []).map(function (a) {
+      return { 'Agent': a.acc, 'Name': a.name, 'Branch': a.branch, 'BDO': a.bdoName, 'MTD float': a.mValue, 'MTD txns': a.mVol,
+        'Float out': a.outValue, 'Float back': a.inValue, 'Yesterday': a.yValue, 'Tills': a.tills, 'Phone': a.phone, 'Location': a.location };
+    })), 'Served');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.unserved || []).map(function (a) {
+      return { 'Agent': a.acc, 'Name': a.name, 'Branch': a.branch, 'BDO': a.bdoName, 'Phone': a.phone, 'Location': a.location,
+        'Last served by the bank': a.lastDay, 'Ticked served by': a.tickedByName };
+    })), 'Not served');
+    XLSX.writeFile(wb, 'CRDB daily - ' + (d.last || d.month) + '.xlsx');
   }
   function unservedExcel() {
     var d = state._uns; if (!d || !(d.items || []).length) { toast(t('Nothing to download'), 'warn'); return; }
@@ -8196,6 +8581,20 @@
     if (a === 'pipeDownload') { pipeDownload(); return; }
     if (a === 'wrDownload') { wrDownload(); return; }
     if (a === 'unservedUpload') { unservedUpload(); return; }
+    if (a === 'crdbSave') { crdbSave(); return; }
+    if (a === 'crdbMonth') { state._crdbMonth = node.getAttribute('data-v'); crdbLoad(state._crdbMonth); return; }
+    if (a === 'crdbTab') { state._crdbTab = node.getAttribute('data-v'); state._crdbQ = ''; crdbPaint(); return; }
+    if (a === 'crdbExcel') { crdbExcel(); return; }
+    if (a === 'crdbTillEdit') { crdbTillModal(node.getAttribute('data-v')); return; }
+    if (a === 'crdbTillSave') { crdbTillSave(node.getAttribute('data-v'), false); return; }
+    if (a === 'crdbTillRemove') { crdbTillSave(node.getAttribute('data-v'), true); return; }
+    if (a === 'crdbErase') {
+      var cm = node.getAttribute('data-v');
+      if (!window.confirm(t('Remove every CRDB day of') + ' ' + monthText(cm) + '? ' + t('Upload the files again to bring it back.'))) return;
+      api('crdb_erase', { body: { month: cm } }).then(function () { state._crdbMonth = ''; toast(t('Removed'), 'ok'); crdbLoad(''); })
+        .catch(function (e) { toast(e.message, 'err'); });
+      return;
+    }
     if (a === 'unservedMonth') { state._unsMonth = node.getAttribute('data-v'); unservedLoad(state._unsMonth); return; }
     if (a === 'unservedExcel') { unservedExcel(); return; }
     if (a === 'unservedErase') {
@@ -8457,6 +8856,7 @@
       if (n.parentNode && n.parentNode.classList) n.parentNode.classList.toggle('active', n.checked);
       return;
     }
+    if (n && n.getAttribute && n.getAttribute('data-change') === 'crdbPick') { crdbPick(); return; }
     if (n && n.getAttribute && n.getAttribute('data-change') === 'brPick') {
       branchAssign(n.getAttribute('data-branch'), n.value);
       return;

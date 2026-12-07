@@ -5,6 +5,34 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.0.0 — 2026-12-07 · CRDB Daily: the bank's own file, every morning
+
+### A new sidebar window: CRDB Daily
+- **OM:** every morning, upload the Excel attached to CRDB's *Daily SuperAgent Servicing* mail
+  (sheets **Served Agents** and **Unserved Agents**). The app reads both sheets, proposes the day the
+  float was served (the newest `Y_TRANSDATE`), and shows the headline figures to check against the
+  bank's mail before **Save this day**. The same day again replaces it; an older day only fills its
+  own day.
+- **Where we stand** - the mail's figures as tiles: yesterday's float and txns, month-to-date float
+  and txns, agents served yesterday, served this month of all mapped agents, not served this month
+  (%), and agents idle yesterday. A bar per day shows the float served each day.
+- **Tills** - every POS: who holds it and where (the OM sets this with **Edit**, or **Add a till**
+  for one that has not shown up yet), yesterday's float, month-to-date float and its **share of the
+  total**, txns, agents, float out / float back, days worked, and *Worked yesterday / Idle yesterday /
+  Dead this month*.
+- **BDOs** - each BDO: his tills' float (month and yesterday), the agents in **his branches** the bank
+  shows served / not served, and how many of his *served* ticks this month the bank also shows.
+- **Served** and **Not served** - the bank's two lists, with branch, BDO, phone and location from our
+  agent list. Not served also shows the last day the bank served the agent (from earlier files), and
+  marks in red any agent a BDO ticked as served that the bank shows nothing for.
+- **BDO:** sees the team figures, his own tills and row, and the agents in his own branches.
+- **Excel** downloads it all (days, tills, BDOs, served, not served).
+
+Schema **v38** (applied automatically): `crdb_days`, `crdb_served`, `crdb_daily`, `crdb_unserved`,
+`crdb_tills`. APP_VERSION 2.0.0, assets bumped to v119.
+
+---
+
 ## v1.99.0 — 2026-12-01 · Edit any location, and last month's unserved
 
 ### Any BDO can edit any agent's location - and his name stays on it

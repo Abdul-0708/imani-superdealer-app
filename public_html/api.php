@@ -6118,6 +6118,292 @@ try {
                     'branches' => $myBranches, 'items' => $items));
     }
 
+    /* ================= CRDB DAILY SERVICING FILE (v2.0) ================= */
+    /*
+     * The OM uploads the file CRDB mails every morning. The browser reads both
+     * sheets and sends tidy rows: served (one per till and agent: month-to-date
+     * and yesterday's float) and unserved (mapped agents with nothing this
+     * month). The same day again replaces that day. An older day than the
+     * month's latest only fills its own day - the month-to-date lists stay on
+     * the newest file.
+     */
+    case 'crdb_upload': {
+      $u = require_auth(); require_manager($u);
+      $day = trim((string)bval('day'));
+      if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $day, $dm) || !checkdate((int)$dm[2], (int)$dm[3], (int)$dm[1])) fail('Which day is the report for? (YYYY-MM-DD)');
+      $month = substr($day, 0, 7);
+      $served = bval('served', array());
+      $unserved = bval('unserved', array());
+      if (!is_array($served) || !count($served)) fail('No served rows - is this the CRDB servicing file?');
+      if (!is_array($unserved)) $unserved = array();
+      $S = array();
+      foreach ($served as $r) {
+        if (!is_array($r)) continue;
+        $pos = mb_substr(strtoupper(trim((string)($r['pos'] ?? ''))), 0, 32);
+        $acc = mb_substr(trim((string)($r['acc'] ?? '')), 0, 64);
+        if ($pos === '' || $acc === '') continue;
+        $S[$pos . '|' . $acc] = array(
+          'pos' => $pos, 'acc' => $acc, 'name' => mb_substr(trim((string)($r['name'] ?? '')), 0, 255),
+          'mv' => (int)round(num($r['mv'] ?? 0)), 'mvol' => (int)num($r['mvol'] ?? 0),
+          'yv' => (int)round(num($r['yv'] ?? 0)), 'yvol' => (int)num($r['yvol'] ?? 0),
+          'ov' => (int)round(num($r['ov'] ?? 0)), 'ovol' => (int)num($r['ovol'] ?? 0),
+          'iv' => (int)round(num($r['iv'] ?? 0)), 'ivol' => (int)num($r['ivol'] ?? 0),
+        );
+      }
+      if (!$S) fail('No usable served rows - the sheet needs SA and AGENT columns');
+      $U = array();
+      foreach ($unserved as $r) {
+        if (!is_array($r)) continue;
+        $acc = mb_substr(trim((string)($r['acc'] ?? '')), 0, 64);
+        if ($acc === '') continue;
+        $U[$acc] = mb_substr(trim((string)($r['name'] ?? '')), 0, 255);
+      }
+      /* the headline figures, the same as the bank's mail */
+      $yv = 0; $yvol = 0; $mv = 0; $mvol = 0; $yA = array(); $mA = array(); $tills = array();
+      foreach ($S as $r) {
+        $yv += $r['yv']; $yvol += $r['yvol']; $mv += $r['mv']; $mvol += $r['mvol'];
+        if ($r['yvol'] > 0) $yA[$r['acc']] = true;
+        if ($r['mvol'] > 0) $mA[$r['acc']] = true;
+        $tills[$r['pos']] = true;
+      }
+      $mapped = (int)bval('mapped', 0);
+      if ($mapped <= 0) $mapped = count($mA) + count($U);
+      $pdo = db();
+      $lq = $pdo->prepare('SELECT MAX(day) d FROM crdb_days WHERE month = ?');
+      $lq->execute(array($month));
+      $latest = (string)($lq->fetch()['d'] ?? '');
+      $isLatest = ($latest === '' || $day >= $latest);
+      $pdo->beginTransaction();
+      try {
+        $pdo->prepare('DELETE FROM crdb_daily WHERE day = ?')->execute(array($day));
+        $ins = $pdo->prepare('INSERT INTO crdb_daily (day, pos, acc, name, value, vol) VALUES (?,?,?,?,?,?)');
+        foreach ($S as $r) if ($r['yvol'] > 0 || $r['yv'] > 0) $ins->execute(array($day, $r['pos'], $r['acc'], $r['name'], $r['yv'], $r['yvol']));
+        if ($isLatest) {
+          $pdo->prepare('DELETE FROM crdb_served WHERE month = ?')->execute(array($month));
+          $ins = $pdo->prepare('INSERT INTO crdb_served (month, pos, acc, name, m_value, m_vol, out_value, out_vol, in_value, in_vol, as_of) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+          foreach ($S as $r) $ins->execute(array($month, $r['pos'], $r['acc'], $r['name'], $r['mv'], $r['mvol'], $r['ov'], $r['ovol'], $r['iv'], $r['ivol'], $day));
+          if ($U) {
+            $pdo->prepare('DELETE FROM crdb_unserved WHERE month = ?')->execute(array($month));
+            $ins = $pdo->prepare('INSERT INTO crdb_unserved (month, acc, name, as_of) VALUES (?,?,?,?)');
+            foreach ($U as $acc => $nm) $ins->execute(array($month, $acc, $nm, $day));
+          }
+        }
+        $pdo->prepare('REPLACE INTO crdb_days (day, month, y_value, y_vol, y_agents, m_value, m_vol, m_agents, mapped, unserved, by_user)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+            ->execute(array($day, $month, $yv, $yvol, count($yA), $mv, $mvol, count($mA), $mapped, count($U), $u['username']));
+        $ti = $pdo->prepare('INSERT IGNORE INTO crdb_tills (pos, by_user) VALUES (?,?)');
+        foreach (array_keys($tills) as $p) $ti->execute(array($p, $u['username']));
+        $pdo->commit();
+      } catch (Exception $e) { $pdo->rollBack(); throw $e; }
+      audit($u['id'], 'crdb_upload', $day . ': ' . count($S) . ' served rows, ' . count($U) . ' unserved');
+      respond(array('ok' => true, 'day' => $day, 'month' => $month, 'latest' => $isLatest,
+                    'servedRows' => count($S), 'unserved' => count($U), 'yValue' => $yv, 'yVol' => $yvol));
+    }
+
+    case 'crdb_erase': {
+      $u = require_auth(); require_manager($u);
+      $month = trim((string)bval('month'));
+      if (!preg_match('/^\d{4}-\d{2}$/', $month)) fail('Which month?');
+      $pdo = db();
+      $n = 0;
+      foreach (array('DELETE FROM crdb_served WHERE month = ?', 'DELETE FROM crdb_unserved WHERE month = ?', 'DELETE FROM crdb_days WHERE month = ?') as $sql) {
+        $d = $pdo->prepare($sql); $d->execute(array($month)); $n += $d->rowCount();
+      }
+      /* day < the next month's 1st: a -31 bound is not a date in a 30-day month */
+      $d = $pdo->prepare('DELETE FROM crdb_daily WHERE day >= ? AND day < ?');
+      $d->execute(array($month . '-01', next_month($month) . '-01'));
+      audit($u['id'], 'crdb_erase', $month);
+      respond(array('ok' => true));
+    }
+
+    /* who holds a till and where it sits - the OM's to set */
+    case 'crdb_till_set': {
+      $u = require_auth(); require_manager($u);
+      $pos = mb_substr(strtoupper(trim((string)bval('pos'))), 0, 32);
+      if ($pos === '') fail('Which till (POS number)?');
+      $bdo = trim((string)bval('bdo'));
+      if ($bdo !== '') {
+        $bq = db()->prepare("SELECT 1 FROM users WHERE username = ? AND role = 'bdo'");
+        $bq->execute(array($bdo));
+        if (!$bq->fetch()) fail('That BDO does not exist');
+      }
+      if (bval('remove', false)) {
+        db()->prepare('DELETE FROM crdb_tills WHERE pos = ?')->execute(array($pos));
+        audit($u['id'], 'crdb_till_remove', $pos);
+        respond(array('ok' => true));
+      }
+      db()->prepare('INSERT INTO crdb_tills (pos, label, bdo, location, by_user) VALUES (?,?,?,?,?)
+                     ON DUPLICATE KEY UPDATE label = VALUES(label), bdo = VALUES(bdo), location = VALUES(location), by_user = VALUES(by_user), at = NOW()')
+          ->execute(array($pos, mb_substr(trim((string)bval('label')), 0, 64), $bdo, mb_substr(trim((string)bval('location')), 0, 255), $u['username']));
+      audit($u['id'], 'crdb_till_set', $pos . ' -> ' . ($bdo ?: 'nobody'));
+      respond(array('ok' => true));
+    }
+
+    /*
+     * Everything the CRDB tab shows for one month: the bank's headline as of
+     * the latest day, the day-by-day trend, every till's share, every BDO
+     * (his tills, his branches' coverage, and how many of his "served" ticks
+     * the bank confirms), and the served / not-served agent lists. A BDO
+     * sees the team figures, his own row and the agents in his branches.
+     */
+    case 'crdb_get': {
+      $u = require_auth();
+      $mgr = is_manager($u);
+      if (!$mgr && !can($u, 'mybase', 'v')) fail('No access', 403);
+      $pdo = db();
+      $months = array();
+      foreach ($pdo->query('SELECT month, MAX(day) d, COUNT(*) n FROM crdb_days GROUP BY month ORDER BY month DESC LIMIT 24')->fetchAll() as $r) {
+        $months[] = array('month' => $r['month'], 'last' => (string)$r['d'], 'days' => (int)$r['n']);
+      }
+      $month = trim((string)($_GET['month'] ?? ''));
+      if (!preg_match('/^\d{4}-\d{2}$/', $month)) $month = $months ? $months[0]['month'] : '';
+      $out = array('month' => $month, 'months' => $months, 'manager' => $mgr, 'me' => $u['username'],
+                   'days' => array(), 'tills' => array(), 'bdos' => array(), 'served' => array(), 'unserved' => array(), 'branches' => array());
+      if ($month === '') respond($out);
+
+      $dq = $pdo->prepare('SELECT * FROM crdb_days WHERE month = ? ORDER BY day');
+      $dq->execute(array($month));
+      foreach ($dq->fetchAll() as $r) {
+        $out['days'][] = array('day' => $r['day'], 'yValue' => (int)$r['y_value'], 'yVol' => (int)$r['y_vol'], 'yAgents' => (int)$r['y_agents'],
+          'mValue' => (int)$r['m_value'], 'mVol' => (int)$r['m_vol'], 'mAgents' => (int)$r['m_agents'],
+          'mapped' => (int)$r['mapped'], 'unserved' => (int)$r['unserved'], 'at' => (string)$r['at']);
+      }
+      $last = $out['days'] ? $out['days'][count($out['days']) - 1]['day'] : '';
+      $out['last'] = $last;
+      $aq = $pdo->prepare('SELECT MAX(as_of) d FROM crdb_served WHERE month = ?');
+      $aq->execute(array($month));
+      $out['asOf'] = (string)($aq->fetch()['d'] ?? '');
+      $from = $month . '-01'; $to = next_month($month) . '-01';
+
+      /* every BDO's branches - the agent list's branch decides whose agent he is */
+      $branchOf = array();
+      foreach ($pdo->query('SELECT branch, bdo FROM bdo_branches ORDER BY branch')->fetchAll() as $r) {
+        $branchOf[strtolower(trim($r['branch']))] = $r['bdo'];
+        if (!$mgr && $r['bdo'] === $u['username']) $out['branches'][] = $r['branch'];
+      }
+      $names = array();
+      foreach ($pdo->query("SELECT username, name FROM users WHERE role = 'bdo'")->fetchAll() as $r) $names[$r['username']] = $r['name'];
+
+      /* the tills */
+      $T = array();
+      foreach ($pdo->query('SELECT pos, label, bdo, location FROM crdb_tills ORDER BY pos')->fetchAll() as $r) {
+        $T[$r['pos']] = array('pos' => $r['pos'], 'label' => $r['label'], 'bdo' => $r['bdo'], 'bdoName' => $names[$r['bdo']] ?? $r['bdo'],
+          'location' => $r['location'], 'mValue' => 0, 'mVol' => 0, 'agents' => 0, 'outValue' => 0, 'inValue' => 0,
+          'yValue' => 0, 'yVol' => 0, 'yAgents' => 0, 'lastDay' => '', 'activeDays' => 0);
+      }
+      $q = $pdo->prepare('SELECT pos, SUM(m_value) mv, SUM(m_vol) mvol, COUNT(DISTINCT acc) n, SUM(out_value) ov, SUM(in_value) iv
+                          FROM crdb_served WHERE month = ? GROUP BY pos');
+      $q->execute(array($month));
+      foreach ($q->fetchAll() as $r) {
+        if (!isset($T[$r['pos']])) $T[$r['pos']] = array('pos' => $r['pos'], 'label' => '', 'bdo' => '', 'bdoName' => '', 'location' => '',
+          'yValue' => 0, 'yVol' => 0, 'yAgents' => 0, 'lastDay' => '', 'activeDays' => 0);
+        $T[$r['pos']]['mValue'] = (int)$r['mv']; $T[$r['pos']]['mVol'] = (int)$r['mvol']; $T[$r['pos']]['agents'] = (int)$r['n'];
+        $T[$r['pos']]['outValue'] = (int)$r['ov']; $T[$r['pos']]['inValue'] = (int)$r['iv'];
+      }
+      if ($last !== '') {
+        $q = $pdo->prepare('SELECT pos, SUM(value) v, SUM(vol) n, COUNT(DISTINCT acc) a FROM crdb_daily WHERE day = ? GROUP BY pos');
+        $q->execute(array($last));
+        foreach ($q->fetchAll() as $r) if (isset($T[$r['pos']])) {
+          $T[$r['pos']]['yValue'] = (int)$r['v']; $T[$r['pos']]['yVol'] = (int)$r['n']; $T[$r['pos']]['yAgents'] = (int)$r['a'];
+        }
+      }
+      $q = $pdo->prepare('SELECT pos, MAX(day) d, COUNT(DISTINCT CASE WHEN day >= ? AND day < ? THEN day END) n FROM crdb_daily GROUP BY pos');
+      $q->execute(array($from, $to));
+      foreach ($q->fetchAll() as $r) if (isset($T[$r['pos']])) { $T[$r['pos']]['lastDay'] = (string)$r['d']; $T[$r['pos']]['activeDays'] = (int)$r['n']; }
+      foreach ($T as $p => $x) {
+        foreach (array('mValue', 'mVol', 'agents', 'outValue', 'inValue') as $k) if (!isset($T[$p][$k])) $T[$p][$k] = 0;
+      }
+
+      /* the agents the bank served this month, one row per agent */
+      $tick = array();   /* acc => bdo who ticked him served this month */
+      $q = $pdo->prepare("SELECT a.acc, k.bdo FROM agent_month_kpi k JOIN agents a ON a.id = k.agent_id
+                          WHERE k.month = ? AND k.kpi = 'served' AND k.source = 'bdo'");
+      $q->execute(array($month));
+      foreach ($q->fetchAll() as $r) $tick[(string)$r['acc']] = (string)$r['bdo'];
+      $yday = array();
+      if ($last !== '') {
+        $q = $pdo->prepare('SELECT acc, SUM(value) v FROM crdb_daily WHERE day = ? GROUP BY acc');
+        $q->execute(array($last));
+        foreach ($q->fetchAll() as $r) $yday[(string)$r['acc']] = (int)$r['v'];
+      }
+      $q = $pdo->prepare("SELECT s.acc, MAX(s.name) name, SUM(s.m_value) mv, SUM(s.m_vol) mvol, SUM(s.out_value) ov, SUM(s.in_value) iv,
+                                 GROUP_CONCAT(DISTINCT s.pos ORDER BY s.pos SEPARATOR ' ') tills,
+                                 MAX(a.id) agent_id, MAX(a.branch) branch, MAX(a.phone) phone, MAX(a.physical_location) loc
+                          FROM crdb_served s LEFT JOIN agents a ON a.acc = s.acc
+                          WHERE s.month = ? GROUP BY s.acc ORDER BY mv DESC");
+      $q->execute(array($month));
+      $B = array();   /* per BDO, by branch: served agents and their float */
+      $bankServed = array();
+      foreach ($q->fetchAll() as $r) {
+        $acc = (string)$r['acc'];
+        $bankServed[$acc] = true;
+        $owner = $branchOf[strtolower(trim((string)$r['branch']))] ?? '';
+        if ($owner !== '') {
+          if (!isset($B[$owner])) $B[$owner] = array('served' => 0, 'unserved' => 0, 'value' => 0);
+          $B[$owner]['served']++; $B[$owner]['value'] += (int)$r['mv'];
+        }
+        if (!$mgr && $owner !== $u['username']) continue;
+        $out['served'][] = array('acc' => $acc, 'name' => $r['name'], 'mValue' => (int)$r['mv'], 'mVol' => (int)$r['mvol'],
+          'outValue' => (int)$r['ov'], 'inValue' => (int)$r['iv'], 'yValue' => $yday[$acc] ?? 0, 'tills' => (string)$r['tills'],
+          'id' => $r['agent_id'] !== null ? (int)$r['agent_id'] : 0, 'branch' => (string)$r['branch'], 'phone' => (string)$r['phone'],
+          'location' => (string)$r['loc'], 'bdo' => $owner, 'bdoName' => $owner !== '' ? ($names[$owner] ?? $owner) : '');
+      }
+      /* the agents the bank says nobody served this month */
+      $q = $pdo->prepare("SELECT un.acc, un.name, a.id agent_id, a.branch, a.phone, a.physical_location loc,
+                                 (SELECT MAX(d.day) FROM crdb_daily d WHERE d.acc = un.acc) last_day
+                          FROM crdb_unserved un LEFT JOIN agents a ON a.acc = un.acc
+                          WHERE un.month = ? ORDER BY a.branch, un.name");
+      $q->execute(array($month));
+      $claimsBad = array();   /* BDO => ticks the bank does not show */
+      foreach ($q->fetchAll() as $r) {
+        $acc = (string)$r['acc'];
+        $owner = $branchOf[strtolower(trim((string)$r['branch']))] ?? '';
+        if ($owner !== '') {
+          if (!isset($B[$owner])) $B[$owner] = array('served' => 0, 'unserved' => 0, 'value' => 0);
+          $B[$owner]['unserved']++;
+        }
+        if (!$mgr && $owner !== $u['username']) continue;
+        $tb = $tick[$acc] ?? '';
+        $out['unserved'][] = array('acc' => $acc, 'name' => $r['name'], 'id' => $r['agent_id'] !== null ? (int)$r['agent_id'] : 0,
+          'branch' => (string)$r['branch'], 'phone' => (string)$r['phone'], 'location' => (string)$r['loc'],
+          'lastDay' => (string)$r['last_day'], 'bdo' => $owner, 'bdoName' => $owner !== '' ? ($names[$owner] ?? $owner) : '',
+          'tickedBy' => $tb, 'tickedByName' => $tb !== '' ? ($names[$tb] ?? $tb) : '');
+      }
+
+      /* every BDO: his tills, his branches, his ticks against the bank */
+      $ticks = array();
+      foreach ($tick as $acc => $who) {
+        if (!isset($ticks[$who])) $ticks[$who] = array('n' => 0, 'ok' => 0);
+        $ticks[$who]['n']++;
+        if (isset($bankServed[$acc])) $ticks[$who]['ok']++;
+      }
+      foreach ($pdo->query("SELECT username, name FROM users WHERE role = 'bdo' AND active = 1 ORDER BY name")->fetchAll() as $r) {
+        $w = $r['username'];
+        if (!$mgr && $w !== $u['username']) continue;
+        $row = array('bdo' => $w, 'name' => $r['name'], 'tills' => array(), 'tillValue' => 0, 'tillVol' => 0, 'tillAgents' => 0,
+          'tillYValue' => 0, 'tillYVol' => 0, 'served' => $B[$w]['served'] ?? 0, 'unserved' => $B[$w]['unserved'] ?? 0,
+          'branchValue' => $B[$w]['value'] ?? 0, 'ticks' => $ticks[$w]['n'] ?? 0, 'ticksOk' => $ticks[$w]['ok'] ?? 0);
+        foreach ($T as $t0) if ($t0['bdo'] === $w) {
+          $row['tills'][] = $t0['pos'];
+          $row['tillValue'] += $t0['mValue']; $row['tillVol'] += $t0['mVol']; $row['tillAgents'] += $t0['agents'];
+          $row['tillYValue'] += $t0['yValue']; $row['tillYVol'] += $t0['yVol'];
+        }
+        $out['bdos'][] = $row;
+      }
+      $out['tills'] = array_values($T);
+      if (!$mgr) {
+        $mine = array();
+        foreach ($out['tills'] as $t0) if ($t0['bdo'] === $u['username']) $mine[] = $t0;
+        $out['tills'] = $mine;
+      }
+      $out['notInList'] = 0;
+      foreach ($out['served'] as $s0) if (!$s0['id']) $out['notInList']++;
+      foreach ($out['unserved'] as $s0) if (!$s0['id']) $out['notInList']++;
+      $out['bdoChoices'] = array();
+      if ($mgr) foreach ($names as $k => $v) $out['bdoChoices'][] = array('username' => $k, 'name' => $v);
+      respond($out);
+    }
+
     /* OM/MD: every agent with a known physical location (any time, all history). */
     case 'agents_location_export': {
       $u = require_auth(); require_perm($u, 'agents', 'v');

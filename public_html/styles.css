@@ -1409,3 +1409,15 @@ body.light :where(#view) :where(input,select,textarea):not(.panel *):not(.card *
 .loc-edit{margin-left:6px;padding:2px 8px;font-size:12px;vertical-align:middle}
 .loc-edit svg{width:12px;height:12px}
 .loc-by{font-size:11px;margin-top:2px;opacity:.85}
+/* CRDB daily (v2.0): the day-by-day bars, a till's share, a BDO tick the bank does not show */
+.crdb-up{color:var(--ok);font-weight:700}
+.crdb-down{color:var(--bad);font-weight:700}
+.crdb-prev{display:flex;flex-direction:column;gap:8px}
+.crdb-bars{display:flex;align-items:flex-end;gap:6px;height:170px;overflow-x:auto;padding:4px 2px 0}
+.crdb-bar{flex:1 0 30px;max-width:60px;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:3px}
+.crdb-bar i{display:block;width:100%;background:var(--fire2);border-radius:5px 5px 2px 2px;min-height:2px}
+.crdb-bar .v{font-size:10px;color:var(--muted);white-space:nowrap}
+.crdb-bar .d{font-size:11px;font-weight:700}
+.crdb-share{height:5px;border-radius:4px;background:var(--line);margin-top:4px;overflow:hidden;max-width:140px}
+.crdb-share i{display:block;height:100%;background:var(--fire2)}
+tr.crdb-wrong td{background:rgba(255,107,94,.07)}

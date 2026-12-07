@@ -502,6 +502,85 @@ function upgrade_schema($pdo) {
     schema_v37_apply($pdo);
     $pdo->prepare('UPDATE app_settings SET value = "37" WHERE name = "schema_version"')->execute();
   }
+  if ($ver < 38) {
+    schema_v38_apply($pdo);
+    $pdo->prepare('UPDATE app_settings SET value = "38" WHERE name = "schema_version"')->execute();
+  }
+}
+
+/*
+ * v38: THE BANK'S OWN DAILY FILE.
+ *
+ * Every morning CRDB mails the superagent servicing report: one sheet of
+ * every POS (till) and agent pair with month-to-date float and yesterday's,
+ * and one sheet of the mapped agents nobody has served this month. It is the
+ * bank's record, not a BDO's claim.
+ *
+ * crdb_days    one row per report day: the headline figures of the mail.
+ * crdb_served  the month-to-date sheet as of the LATEST day uploaded in that
+ *              month (the sheet is cumulative, so the newest replaces it).
+ * crdb_daily   yesterday's rows of each day's file - the day-by-day history
+ *              per till and per agent.
+ * crdb_unserved the not-served-this-month list as of the latest day.
+ * crdb_tills   our POS numbers, who holds each and where it sits.
+ */
+function schema_v38_apply($pdo) {
+  $pdo->exec("CREATE TABLE IF NOT EXISTS crdb_days (
+    day DATE NOT NULL PRIMARY KEY,
+    month CHAR(7) NOT NULL,
+    y_value BIGINT NOT NULL DEFAULT 0,
+    y_vol INT NOT NULL DEFAULT 0,
+    y_agents INT NOT NULL DEFAULT 0,
+    m_value BIGINT NOT NULL DEFAULT 0,
+    m_vol INT NOT NULL DEFAULT 0,
+    m_agents INT NOT NULL DEFAULT 0,
+    mapped INT NOT NULL DEFAULT 0,
+    unserved INT NOT NULL DEFAULT 0,
+    by_user VARCHAR(64) NOT NULL DEFAULT '',
+    at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_crdb_days_month (month)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $pdo->exec("CREATE TABLE IF NOT EXISTS crdb_served (
+    month CHAR(7) NOT NULL,
+    pos VARCHAR(32) NOT NULL,
+    acc VARCHAR(64) NOT NULL,
+    name VARCHAR(255) NOT NULL DEFAULT '',
+    m_value BIGINT NOT NULL DEFAULT 0,
+    m_vol INT NOT NULL DEFAULT 0,
+    out_value BIGINT NOT NULL DEFAULT 0,
+    out_vol INT NOT NULL DEFAULT 0,
+    in_value BIGINT NOT NULL DEFAULT 0,
+    in_vol INT NOT NULL DEFAULT 0,
+    as_of DATE NOT NULL,
+    PRIMARY KEY (month, pos, acc),
+    INDEX idx_crdb_served_acc (month, acc)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $pdo->exec("CREATE TABLE IF NOT EXISTS crdb_daily (
+    day DATE NOT NULL,
+    pos VARCHAR(32) NOT NULL,
+    acc VARCHAR(64) NOT NULL,
+    name VARCHAR(255) NOT NULL DEFAULT '',
+    value BIGINT NOT NULL DEFAULT 0,
+    vol INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, pos, acc),
+    INDEX idx_crdb_daily_acc (acc, day)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $pdo->exec("CREATE TABLE IF NOT EXISTS crdb_unserved (
+    month CHAR(7) NOT NULL,
+    acc VARCHAR(64) NOT NULL,
+    name VARCHAR(255) NOT NULL DEFAULT '',
+    as_of DATE NOT NULL,
+    PRIMARY KEY (month, acc)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  $pdo->exec("CREATE TABLE IF NOT EXISTS crdb_tills (
+    pos VARCHAR(32) NOT NULL PRIMARY KEY,
+    label VARCHAR(64) NOT NULL DEFAULT '',
+    bdo VARCHAR(64) NOT NULL DEFAULT '',
+    location VARCHAR(255) NOT NULL DEFAULT '',
+    by_user VARCHAR(64) NOT NULL DEFAULT '',
+    at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_crdb_tills_bdo (bdo)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 }
 
 /*
