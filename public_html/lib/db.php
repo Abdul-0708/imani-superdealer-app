@@ -510,6 +510,68 @@ function upgrade_schema($pdo) {
     schema_v39_apply($pdo);
     $pdo->prepare('UPDATE app_settings SET value = "39" WHERE name = "schema_version"')->execute();
   }
+  if ($ver < 40) {
+    schema_v40_apply($pdo);
+    $pdo->prepare('UPDATE app_settings SET value = "40" WHERE name = "schema_version"')->execute();
+  }
+}
+
+/*
+ * v40: SERVED WEIGHS 20%, FLOAT NOTHING (the office's decision, Dec 2026).
+ *
+ * Float is now the bank's CRDB total for an officer's branches - a number to
+ * watch, not to score. For the open month, in the office weights and every
+ * BDO's: serving = 20, float = 0, and the other KPIs keep the proportions
+ * they had, scaled to share the remaining 80 (largest remainder, so the row
+ * still adds up to exactly 100). A row with no weights (plain average), or
+ * with nothing else weighted, is left as it is. The OM can change any of it
+ * in Targets afterwards.
+ */
+function schema_v40_apply($pdo) {
+  $month = date('Y-m');
+  try {
+    $r = $pdo->query("SELECT month FROM months WHERE status = 'OPEN' ORDER BY month DESC LIMIT 1")->fetch();
+    if ($r && preg_match('/^\d{4}-\d{2}$/', (string)$r['month'])) $month = (string)$r['month'];
+  } catch (Exception $e) { /* no months table yet: this calendar month */ }
+  $rescale = function ($row, $others) {
+    $sum = 0;
+    foreach ($others as $c) $sum += (int)($row[$c . '_w'] ?? 0);
+    if ($sum <= 0) return null;
+    $new = array(); $rem = array(); $given = 0;
+    foreach ($others as $c) {
+      $exact = (int)($row[$c . '_w'] ?? 0) * 80 / $sum;
+      $new[$c] = (int)floor($exact); $rem[$c] = $exact - $new[$c]; $given += $new[$c];
+    }
+    arsort($rem);
+    foreach (array_keys($rem) as $c) { if ($given >= 80) break; $new[$c]++; $given++; }
+    return $new;
+  };
+  $tables = array(
+    'targets'     => array('key' => array('month', 'station'), 'others' => array('visits', 'apk', 'activeness', 'accel')),
+    'bdo_targets' => array('key' => array('month', 'bdo'),     'others' => array('visits', 'apk', 'activeness', 'base', 'accel')),
+  );
+  $changed = 0;
+  foreach ($tables as $tb => $cfg) {
+    $q = $pdo->prepare("SELECT * FROM $tb WHERE month = ?");
+    $q->execute(array($month));
+    foreach ($q->fetchAll() as $row) {
+      $total = (int)($row['serving_w'] ?? 0) + (int)($row['float_w'] ?? 0);
+      foreach ($cfg['others'] as $c) $total += (int)($row[$c . '_w'] ?? 0);
+      if ($total <= 0) continue;                       /* plain average - not weighted */
+      $new = $rescale($row, $cfg['others']);
+      if ($new === null) continue;                     /* nothing else weighted */
+      $set = array('serving_w = 20', 'float_w = 0'); $vals = array();
+      foreach ($new as $c => $w) { $set[] = $c . '_w = ?'; $vals[] = $w; }
+      $where = array();
+      foreach ($cfg['key'] as $k) { $where[] = $k . ' = ?'; $vals[] = $row[$k]; }
+      $pdo->prepare("UPDATE $tb SET " . implode(', ', $set) . ' WHERE ' . implode(' AND ', $where))->execute($vals);
+      $changed++;
+    }
+  }
+  try {
+    $pdo->prepare('INSERT INTO audit (user_id, action, detail) VALUES (NULL, "weights_v40", ?)')
+        ->execute(array($month . ': served 20%, float 0%, others scaled to 80% - ' . $changed . ' weight rows'));
+  } catch (Exception $e) { /* audit is a nicety here */ }
 }
 
 /*

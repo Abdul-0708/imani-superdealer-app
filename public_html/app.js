@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.2.0';
+  var APP_VERSION = '2.4.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -2685,7 +2685,8 @@
         (d.latest ? '' : ' <span class="note">' + t('An older day than the newest one saved: only its own day was filled, the month lists stay on the newest file.') + '</span>');
       toast(t('CRDB file saved'), 'ok');
       state._crdbMonth = d.month;
-      crdbLoad(d.month);
+      /* every BDO's served / not-served workbooks, zipped, straight after the upload (v2.4) */
+      crdbLoad(d.month, function () { crdbZip(); });
     }).catch(function (e) { if (box) box.innerHTML = '<span class="err">' + esc(e.message) + '</span>'; });
   }
   function viewCrdb(v) {
@@ -2701,10 +2702,11 @@
       '<div id="crdbBox"><div class="note">' + t('Loading') + '...</div></div>';
     crdbLoad(state._crdbMonth || '');
   }
-  function crdbLoad(month) {
+  function crdbLoad(month, then) {
     api('crdb_get', { qs: month ? '&month=' + encodeURIComponent(month) : '' }).then(function (d) {
       state._crdb = d;
       crdbPaint();
+      if (then) then(d);
     }).catch(function (e) { var b = elById('crdbBox'); if (b) b.innerHTML = errBox(e); });
   }
   function crdbPaint() {
@@ -2766,6 +2768,8 @@
     var body = tab === 'yday' ? crdbBranchDayHtml(d) : tab === 'tills' ? crdbTillsHtml(d) : tab === 'bdos' ? crdbBdosHtml(d) : tab === 'served' ? crdbServedHtml(d) : crdbUnservedHtml(d);
     return '<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:10px">' + chips + '<div class="spacer"></div>' +
       '<button class="ghost mini" data-action="crdbExcel">' + svg('download') + ' Excel</button>' +
+      (d.manager ? '<button class="ghost mini" data-action="crdbZip" title="' + esc(t('One folder per BDO: his Served and Not served workbooks')) + '">' +
+        svg('download') + ' ' + t('BDO files (ZIP)') + '</button>' : '') +
       (d.manager ? '<button class="ghost mini" data-action="crdbErase" data-v="' + esc(d.month) + '">' + t('Remove this month') + '</button>' : '') + '</div>' +
       '<p class="note">' + t('As of') + ' <b>' + esc(crdbDayText(d.last)) + '</b>' +
       (d.asOf && d.asOf !== d.last ? ' &middot; ' + t('month lists from') + ' ' + esc(crdbDayText(d.asOf)) : '') +
@@ -2936,6 +2940,141 @@
     var body = remove ? { pos: pos, remove: true } : { pos: pos, label: elById('ctLabel').value, bdo: elById('ctBdo').value, location: elById('ctLoc').value };
     api('crdb_till_set', { body: body }).then(function () { closeModal(); toast(t('Saved'), 'ok'); crdbLoad((state._crdb || {}).month || ''); })
       .catch(function (e) { toast(e.message, 'err'); });
+  }
+  /*
+   * A ZIP FILE, WRITTEN HERE (v2.4). Stored, not compressed - an .xlsx is
+   * already a compressed file, so squeezing it again gains nothing - which
+   * keeps this to headers and a CRC. Names are UTF-8 (flag bit 11) and may
+   * hold folders ("Juma K/Juma K - Served.xlsx").
+   */
+  var CRC_T = null;
+  function crc32(u8) {
+    if (!CRC_T) {
+      CRC_T = new Uint32Array(256);
+      for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; CRC_T[n] = c >>> 0; }
+    }
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < u8.length; i++) crc = CRC_T[(crc ^ u8[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+  function zipStore(files) {
+    var enc = new TextEncoder(), parts = [], central = [], off = 0, now = new Date();
+    var dTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+    var dDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    files.forEach(function (f) {
+      var name = enc.encode(f.name), data = f.data instanceof Uint8Array ? f.data : new Uint8Array(f.data), crc = crc32(data);
+      var h = new DataView(new ArrayBuffer(30));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+      h.setUint16(10, dTime, true); h.setUint16(12, dDate, true); h.setUint32(14, crc, true);
+      h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
+      parts.push(new Uint8Array(h.buffer), name, data);
+      var c = new DataView(new ArrayBuffer(46));
+      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true);
+      c.setUint16(12, dTime, true); c.setUint16(14, dDate, true); c.setUint32(16, crc, true);
+      c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, name.length, true);
+      c.setUint32(42, off, true);
+      central.push(new Uint8Array(c.buffer), name);
+      off += 30 + name.length + data.length;
+    });
+    var cSize = central.reduce(function (s, p) { return s + p.length; }, 0);
+    var e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+    e.setUint32(12, cSize, true); e.setUint32(16, off, true);
+    var all = parts.concat(central, [new Uint8Array(e.buffer)]);
+    var out = new Uint8Array(all.reduce(function (s, p) { return s + p.length; }, 0)), at = 0;
+    all.forEach(function (p) { out.set(p, at); at += p.length; });
+    return out;
+  }
+  /* a file name Windows will take: no \ / : * ? " < > | */
+  function safeName(s) { return String(s || '').replace(/[\\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 60) || 'file'; }
+  /* one tidy sheet: a title block, then a header row with a filter on it, and column widths */
+  function crdbSheet(title, sub, head, rows, widths) {
+    var aoa = [[title], [sub], []].concat([head], rows);
+    var ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = widths.map(function (w) { return { wch: w }; });
+    ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: head.length - 1 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: head.length - 1 } }];
+    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 3, c: 0 }, e: { r: 3 + Math.max(rows.length, 1), c: head.length - 1 } }) };
+    return ws;
+  }
+  function crdbBook(sheets) {
+    var wb = XLSX.utils.book_new();
+    sheets.forEach(function (s) { XLSX.utils.book_append_sheet(wb, s[1], s[0].slice(0, 31)); });
+    return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
+  }
+  /*
+   * EVERY BDO'S OWN TWO WORKBOOKS (v2.4), from the day's CRDB file: the agents
+   * in his branches the bank served this month, and the ones it shows not
+   * served - sorted by branch, then by float (served) or name (not served),
+   * with a sheet per branch behind the full list. One folder per BDO, agents
+   * in no BDO's branch under "Unallocated", and a summary workbook on top.
+   */
+  function crdbZipFiles(d) {
+    var asOf = d.last || d.month, when = crdbDayText(d.last);
+    var groups = {};
+    var grp = function (bdo, name) { var k = bdo || '~'; return groups[k] || (groups[k] = { bdo: bdo, name: bdo ? (name || bdo) : 'Unallocated', served: [], unserved: [] }); };
+    (d.bdos || []).forEach(function (b) { grp(b.bdo, b.name); });
+    (d.served || []).forEach(function (a) { grp(a.bdo, a.bdoName).served.push(a); });
+    (d.unserved || []).forEach(function (a) { grp(a.bdo, a.bdoName).unserved.push(a); });
+    var byBranch = function (x, y) { return String(x.branch || '~').localeCompare(String(y.branch || '~')); };
+    var G = Object.keys(groups).map(function (k) { return groups[k]; })
+      .sort(function (x, y) { return (x.bdo ? 0 : 1) - (y.bdo ? 0 : 1) || x.name.localeCompare(y.name); });
+    var files = [], root = 'CRDB ' + asOf + '/', sum = [];
+    var sHead = ['No.', 'Branch', 'Agent acc', 'Agent name', 'Phone', 'Physical location', 'MTD float (TZS)', 'MTD txns', 'Float out', 'Float back',
+                 'Yesterday (TZS)', 'New yesterday', 'Tills', 'Served mark'];
+    var sW = [5, 18, 16, 30, 14, 34, 16, 9, 14, 14, 15, 13, 20, 18];
+    var uHead = ['No.', 'Branch', 'Agent acc', 'Agent name', 'Phone', 'Physical location', 'Last served by the bank', 'Ticked served by (bank shows nothing)'];
+    var uW = [5, 18, 16, 30, 14, 34, 20, 26];
+    var sRow = function (a, i) {
+      return [i + 1, a.branch || '-', a.acc, a.name, a.phone || '', a.location || '', a.mValue, a.mVol, a.outValue, a.inValue,
+        a.yValue || 0, a.isNew ? 'NEW' : '', (a.tills || '').split(' ').map(function (p) { return p.slice(-3); }).join(', '), a.creditTo || ''];
+    };
+    var uRow = function (a, i) { return [i + 1, a.branch || '-', a.acc, a.name, a.phone || '', a.location || '', a.lastDay || '', a.tickedByName || '']; };
+    G.forEach(function (g, gi) {
+      g.served.sort(function (x, y) { return byBranch(x, y) || y.mValue - x.mValue; });
+      g.unserved.sort(function (x, y) { return byBranch(x, y) || String(x.name).localeCompare(String(y.name)); });
+      var branches = {};
+      g.served.concat(g.unserved).forEach(function (a) { branches[a.branch || '-'] = 1; });
+      var bl = Object.keys(branches).sort();
+      var folder = root + String(gi + 1).padStart(2, '0') + ' ' + safeName(g.name) + '/';
+      var fl = g.served.reduce(function (s, a) { return s + a.mValue; }, 0);
+      var yv = g.served.reduce(function (s, a) { return s + (a.yValue || 0); }, 0);
+      var nw = g.served.filter(function (a) { return a.isNew; }).length;
+      var sub = function (n, what) { return what + ': ' + n + ' agents · ' + (bl.join(', ') || '-') + ' · CRDB file of ' + when; };
+      var sSheets = [['All served', crdbSheet(g.name + ' - SERVED THIS MONTH', sub(g.served.length, 'Served') + ' · float ' + fmt(fl) + ' TZS',
+        sHead, g.served.map(sRow), sW)]];
+      var uSheets = [['All not served', crdbSheet(g.name + ' - NOT SERVED THIS MONTH', sub(g.unserved.length, 'Not served'), uHead, g.unserved.map(uRow), uW)]];
+      if (bl.length > 1) bl.forEach(function (b) {
+        var s1 = g.served.filter(function (a) { return (a.branch || '-') === b; });
+        var u1 = g.unserved.filter(function (a) { return (a.branch || '-') === b; });
+        if (s1.length) sSheets.push([safeName(b), crdbSheet(g.name + ' - ' + b + ' - SERVED', s1.length + ' agents · CRDB file of ' + when, sHead, s1.map(sRow), sW)]);
+        if (u1.length) uSheets.push([safeName(b), crdbSheet(g.name + ' - ' + b + ' - NOT SERVED', u1.length + ' agents · CRDB file of ' + when, uHead, u1.map(uRow), uW)]);
+      });
+      files.push({ name: folder + safeName(g.name) + ' - Served (' + g.served.length + ') ' + asOf + '.xlsx', data: crdbBook(sSheets) });
+      files.push({ name: folder + safeName(g.name) + ' - Not served (' + g.unserved.length + ') ' + asOf + '.xlsx', data: crdbBook(uSheets) });
+      var all = g.served.length + g.unserved.length;
+      sum.push([gi + 1, g.name, bl.join(', '), all, g.served.length, all ? Math.round(g.served.length / all * 100) + '%' : '-', g.unserved.length, fl, yv, nw]);
+    });
+    var tot = sum.reduce(function (s, r) { return [s[0] + r[3], s[1] + r[4], s[2] + r[6], s[3] + r[7], s[4] + r[8], s[5] + r[9]]; }, [0, 0, 0, 0, 0, 0]);
+    sum.push(['', 'TOTAL', '', tot[0], tot[1], tot[0] ? Math.round(tot[1] / tot[0] * 100) + '%' : '-', tot[2], tot[3], tot[4], tot[5]]);
+    files.unshift({ name: root + '00 Summary ' + asOf + '.xlsx', data: crdbBook([['Summary', crdbSheet('CRDB DAILY - EVERY BDO', 'CRDB file of ' + when + ' · served and not served this month, by the agents\' branches',
+      ['No.', 'BDO', 'Branches', 'Agents in the file', 'Served', 'Served %', 'Not served', 'MTD float (TZS)', 'Yesterday (TZS)', 'New yesterday'], sum,
+      [5, 22, 40, 12, 10, 10, 12, 18, 16, 13])]]) });
+    return files;
+  }
+  function crdbZip() {
+    var d = state._crdb;
+    if (!d || !d.month || !d.manager) { toast(t('Nothing to download'), 'warn'); return; }
+    if (!xlsxReady()) return;
+    try {
+      var files = crdbZipFiles(d);
+      var blob = new Blob([zipStore(files)], { type: 'application/zip' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'CRDB BDO files ' + (d.last || d.month) + '.zip';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+      toast(t('ZIP ready') + ': ' + fmt(files.length) + ' ' + t('files'), 'ok');
+    } catch (e) { toast(t('Could not build the ZIP') + ': ' + e.message, 'err'); }
   }
   function crdbExcel() {
     var d = state._crdb; if (!d || !d.month) { toast(t('Nothing to download'), 'warn'); return; }
@@ -5491,7 +5630,9 @@
       kx += 60 + 300;
     });
     /* which file the float column was read from */
-    var note = d.floatFrom
+    var note = d.floatCrdb
+      ? 'Float: CRDB daily file of ' + d.floatCrdb + (d.floatFrom && d.actFromFile ? ' · activeness: performance file of ' + d.floatFrom.at : '')
+      : d.floatFrom
       ? (d.actFromFile ? 'Float and activeness' : 'Float') + ': performance file of ' + d.floatFrom.at
       : 'Float: no performance file yet';
     text(note, W - M, ky, 1000, 30, '#555555', 'right', 600);
@@ -8770,6 +8911,7 @@
     if (a === 'crdbMonth') { state._crdbMonth = node.getAttribute('data-v'); crdbLoad(state._crdbMonth); return; }
     if (a === 'crdbTab') { state._crdbTab = node.getAttribute('data-v'); state._crdbQ = ''; crdbPaint(); return; }
     if (a === 'crdbExcel') { crdbExcel(); return; }
+    if (a === 'crdbZip') { crdbZip(); return; }
     if (a === 'crdbTillEdit') { crdbTillModal(node.getAttribute('data-v')); return; }
     if (a === 'crdbTillSave') { crdbTillSave(node.getAttribute('data-v'), false); return; }
     if (a === 'crdbTillRemove') { crdbTillSave(node.getAttribute('data-v'), true); return; }

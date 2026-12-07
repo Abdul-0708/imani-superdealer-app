@@ -10,7 +10,7 @@ date_default_timezone_set('Africa/Dar_es_Salaam');
 /* Bumped with every release. The browser compares it against its own copy and
  * warns loudly if only SOME files were uploaded (the classic half-deploy that
  * makes buttons mysteriously stop working). */
-define('APP_VERSION', '2.2.0');
+define('APP_VERSION', '2.4.0');
 ini_set('display_errors', '0');
 
 function respond($data, $status = 200) {
@@ -471,6 +471,19 @@ function crdb_notify_bdos($day) {
   return $told;
 }
 
+/* the month has a CRDB daily file - its float is then the bank's (v2.3) */
+function crdb_has_month($month) {
+  static $c = array();
+  if (!isset($c[$month])) {
+    try {
+      $q = db()->prepare('SELECT 1 FROM crdb_days WHERE month = ? LIMIT 1');
+      $q->execute(array($month));
+      $c[$month] = (bool)$q->fetch();
+    } catch (Exception $e) { $c[$month] = false; }
+  }
+  return $c[$month];
+}
+
 /* ---------- months ---------- */
 
 function next_month($ym) {
@@ -775,11 +788,19 @@ function branch_actuals($month, $bdo, $unflagged) {
   /* APK is his branch agents' updates and nothing else - a count he typed
    * into his daily report does not score */
 
-  /* FLOAT: his branch agents' float in the month's current performance
-   * file - see latest_perf_upload() */
+  /* FLOAT: his branch agents' month-to-date float in the bank's CRDB daily
+   * file (v2.3); a month with no CRDB file falls back to the performance file */
   $k['float'] = 0;
   $lu = latest_perf_upload($month);
-  if ($lu) {
+  if (crdb_has_month($month)) {
+    $f = db()->prepare("SELECT COALESCE(SUM(s.m_value),0) f
+                        FROM crdb_served s
+                        JOIN agents a ON a.acc = s.acc
+                        JOIN bdo_branches bb ON bb.branch = a.branch AND bb.bdo = ?
+                        WHERE s.month = ?$ex");
+    $f->execute(array($bdo, $month));
+    $k['float'] = (float)$f->fetch()['f'];
+  } elseif ($lu) {
     $f = db()->prepare("SELECT COALESCE(SUM(s.float_served),0) f
                         FROM service_history s
                         JOIN agents a ON a.id = s.agent_id

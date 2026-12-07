@@ -5,6 +5,48 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.4.0 — 2026-12-07 · Every BDO's served and not-served workbooks, zipped
+
+- Straight after each CRDB upload, the app downloads **CRDB BDO files <date>.zip**; the **BDO files
+  (ZIP)** button on the CRDB tab makes it again at any time (office only).
+- Inside, one numbered folder per BDO (agents in no BDO's branch under **Unallocated**), each with two
+  workbooks:
+  - **<BDO> - Served (n) <date>.xlsx** - every agent in his branches the bank served this month: branch,
+    acc, name, phone, location, MTD float and txns, float out / back, yesterday's value, **NEW** for a
+    first serve this month, tills, and who holds the served mark. Sorted by branch, then float.
+  - **<BDO> - Not served (n) <date>.xlsx** - every agent in his branches the bank shows not served:
+    branch, acc, name, phone, location, last day the bank served him, and any BDO tick the bank does
+    not show. Sorted by branch, then name.
+  - Each opens on the full list, with one more sheet per branch when he holds several; a title block
+    on top, a filter on the header row, and set column widths.
+- **00 Summary <date>.xlsx** on top: every BDO's agents, served, %, not served, MTD float, yesterday's
+  value and new agents, with a total row that matches the bank's mail.
+- Built in the browser; nothing new is stored on the server.
+
+APP_VERSION 2.4.0, assets v123.
+
+---
+
+## v2.3.0 — 2026-12-07 · Float from the bank's file; served weighs 20%, float nothing
+
+### A BDO's float is the CRDB total of his branches
+- From this month, **Float served** for a BDO - on the BDO Performance Report (scorecard picture and
+  workbook), his dashboard and his score - is the **month-to-date float in the latest CRDB daily file**
+  for every agent in his branches. Each agent's float on the workbook's agent sheets comes from the same
+  file, so the totals add up.
+- A month with no CRDB file still reads float from its performance file, as before.
+- The note under the scorecard says *Float: CRDB daily file of <date>*.
+
+### Served 20%, float 0% (December)
+- Applied once on deploy, for the open month, to the office weights and every BDO's weights:
+  **served = 20%, float = 0%**, and the other KPIs keep the proportions they had, scaled to share the
+  remaining 80% (so every row still totals 100%). A row with no weights, or with nothing else weighted,
+  is left alone. Change any of it later in **Targets**.
+
+Schema **v40** (applied automatically; changes weights only). APP_VERSION 2.3.0, assets v122.
+
+---
+
 ## v2.2.0 — 2026-12-07 · Yesterday, branch by branch - and every BDO is told
 
 ### Yesterday by branch (CRDB Daily, the first view)

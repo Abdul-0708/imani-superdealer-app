@@ -5018,7 +5018,15 @@ try {
        * file, so every total on the card adds up from the agent sheets */
       $float = array();
       $lu = latest_perf_upload($month);
-      if ($lu) {
+      /* v2.3: the bank's CRDB daily file is the float, month to date, agent by agent */
+      $crdbFloat = crdb_has_month($month);
+      $crdbAsOf = '';
+      if ($crdbFloat) {
+        $fq = db()->prepare('SELECT a.id, SUM(s.m_value) f, MAX(s.as_of) d FROM crdb_served s JOIN agents a ON a.acc = s.acc
+                             WHERE s.month = ? GROUP BY a.id');
+        $fq->execute(array($month));
+        foreach ($fq->fetchAll() as $r) { $float[(int)$r['id']] = (float)$r['f']; if ((string)$r['d'] > $crdbAsOf) $crdbAsOf = (string)$r['d']; }
+      } elseif ($lu) {
         $fq = db()->prepare('SELECT agent_id, COALESCE(SUM(float_served),0) f FROM service_history WHERE upload_id = ? GROUP BY agent_id');
         $fq->execute(array((int)$lu['id']));
         foreach ($fq->fetchAll() as $r) $float[(int)$r['agent_id']] = (float)$r['f'];
@@ -5161,6 +5169,7 @@ try {
                     'weights' => $ow['weights'], 'weightsFrom' => $ow['from'],
                     /* which file the float column was read from */
                     'actFromFile' => $actFromFile,
+                    'floatCrdb' => $crdbFloat ? ($crdbAsOf !== '' ? date('j M Y', strtotime($crdbAsOf)) : '-') : '',
                     'floatFrom' => $lu ? array('label' => (string)$lu['label'],
                                                'at' => date('j M Y', strtotime($lu['at'])),
                                                'final' => !empty($lu['final'])) : null));
