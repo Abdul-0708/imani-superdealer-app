@@ -1426,3 +1426,6 @@ tr.crdb-wrong td{background:rgba(255,107,94,.07)}
 .loc-quick input{flex:1;min-width:0;padding:7px 10px}
 .loc-quick .btn.mini{padding:6px 12px}
 tr.loc-done td{background:rgba(143,209,79,.08)}
+/* yesterday by branch (v2.2): the agents served for the first time this month */
+.crdb-new{font-size:12px;margin-top:4px;line-height:1.35}
+.crdb-new .pill{padding:1px 7px;font-size:10px}

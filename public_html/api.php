@@ -6231,6 +6231,9 @@ try {
       }
       /* the headline figures, the same as the bank's mail */
       $yv = 0; $yvol = 0; $mv = 0; $mvol = 0; $yA = array(); $mA = array(); $tills = array();
+      /* an agent whose whole month is yesterday was served for the first time this month */
+      $accY = array(); $accM = array();
+      foreach ($S as $r) { $accY[$r['acc']] = ($accY[$r['acc']] ?? 0) + $r['yvol']; $accM[$r['acc']] = ($accM[$r['acc']] ?? 0) + $r['mvol']; }
       foreach ($S as $r) {
         $yv += $r['yv']; $yvol += $r['yvol']; $mv += $r['mv']; $mvol += $r['mvol'];
         if ($r['yvol'] > 0) $yA[$r['acc']] = true;
@@ -6247,8 +6250,11 @@ try {
       $pdo->beginTransaction();
       try {
         $pdo->prepare('DELETE FROM crdb_daily WHERE day = ?')->execute(array($day));
-        $ins = $pdo->prepare('INSERT INTO crdb_daily (day, pos, acc, name, value, vol) VALUES (?,?,?,?,?,?)');
-        foreach ($S as $r) if ($r['yvol'] > 0 || $r['yv'] > 0) $ins->execute(array($day, $r['pos'], $r['acc'], $r['name'], $r['yv'], $r['yvol']));
+        $ins = $pdo->prepare('INSERT INTO crdb_daily (day, pos, acc, name, value, vol, new_month) VALUES (?,?,?,?,?,?,?)');
+        foreach ($S as $r) if ($r['yvol'] > 0 || $r['yv'] > 0) {
+          $isNew = ($accY[$r['acc']] > 0 && $accY[$r['acc']] >= $accM[$r['acc']]) ? 1 : 0;
+          $ins->execute(array($day, $r['pos'], $r['acc'], $r['name'], $r['yv'], $r['yvol'], $isNew));
+        }
         if ($isLatest) {
           $pdo->prepare('DELETE FROM crdb_served WHERE month = ?')->execute(array($month));
           $ins = $pdo->prepare('INSERT INTO crdb_served (month, pos, acc, name, m_value, m_vol, out_value, out_vol, in_value, in_vol, as_of) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
@@ -6268,10 +6274,14 @@ try {
       } catch (Exception $e) { $pdo->rollBack(); throw $e; }
       /* the bank's serves become the month's served marks (v2.1) */
       list($credited, $notListed) = crdb_credit_served($month, $u['username']);
+      /* each BDO hears what his branches did yesterday - only for a current
+       * file, never when an old day is filled in after the fact */
+      $told = 0;
+      if ($isLatest && $day >= date('Y-m-d', strtotime('-4 days'))) $told = crdb_notify_bdos($day);
       audit($u['id'], 'crdb_upload', $day . ': ' . count($S) . ' served rows, ' . count($U) . ' unserved, ' . $credited . ' credited');
       respond(array('ok' => true, 'day' => $day, 'month' => $month, 'latest' => $isLatest,
                     'servedRows' => count($S), 'unserved' => count($U), 'yValue' => $yv, 'yVol' => $yvol,
-                    'credited' => $credited, 'notListed' => $notListed, 'closed' => month_status($month) === 'CLOSED'));
+                    'credited' => $credited, 'notListed' => $notListed, 'told' => $told, 'closed' => month_status($month) === 'CLOSED'));
     }
 
     case 'crdb_erase': {
@@ -6474,6 +6484,21 @@ try {
         }
         $out['bdos'][] = $row;
       }
+      /* yesterday, branch by branch (v2.2) - a BDO sees his own branches */
+      $out['branchDay'] = array();
+      if ($last !== '') {
+        foreach (crdb_branch_day($last) as $br) {
+          if (!$mgr && $br['bdo'] !== $u['username']) continue;
+          $out['branchDay'][] = $br;
+        }
+      }
+      $newAcc = array();
+      if ($last !== '') {
+        $q = $pdo->prepare('SELECT DISTINCT acc FROM crdb_daily WHERE day = ? AND new_month = 1');
+        $q->execute(array($last));
+        foreach ($q->fetchAll() as $r) $newAcc[(string)$r['acc']] = true;
+      }
+      foreach ($out['served'] as $i0 => $s0) $out['served'][$i0]['isNew'] = isset($newAcc[(string)$s0['acc']]);
       $out['tills'] = array_values($T);
       if (!$mgr) {
         $mine = array();

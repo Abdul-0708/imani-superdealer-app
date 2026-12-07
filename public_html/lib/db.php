@@ -506,6 +506,20 @@ function upgrade_schema($pdo) {
     schema_v38_apply($pdo);
     $pdo->prepare('UPDATE app_settings SET value = "38" WHERE name = "schema_version"')->execute();
   }
+  if ($ver < 39) {
+    schema_v39_apply($pdo);
+    $pdo->prepare('UPDATE app_settings SET value = "39" WHERE name = "schema_version"')->execute();
+  }
+}
+
+/*
+ * v39: WHO WAS SERVED FOR THE FIRST TIME THIS MONTH, YESTERDAY.
+ * crdb_daily.new_month = 1 when the agent's whole month in that day's file
+ * is yesterday's: nothing before it this month, so yesterday was his first
+ * serve - a new agent brought in, branch by branch.
+ */
+function schema_v39_apply($pdo) {
+  try { $pdo->exec('ALTER TABLE crdb_daily ADD COLUMN new_month TINYINT(1) NOT NULL DEFAULT 0'); } catch (Exception $e) { /* exists */ }
 }
 
 /*

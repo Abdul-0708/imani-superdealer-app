@@ -5,6 +5,30 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.2.0 — 2026-12-07 · Yesterday, branch by branch - and every BDO is told
+
+### Yesterday by branch (CRDB Daily, the first view)
+- From each day's CRDB file, every branch: agents the bank served yesterday, value and txns, and the
+  agents served **for the first time this month** - listed by name with a green **New** tag (the file
+  shows his whole month was yesterday). Beside it the month so far for **every agent in the branch**:
+  served of all, %, value, and how many are still not served. Agents not in our agent list come last.
+- A BDO sees his own branches. The tab label counts the new agents; the Served list tags them
+  **New yesterday**; the Excel download gets a *Yesterday by branch* sheet.
+
+### Every BDO gets yesterday's work in Messages
+- Each upload of the current file sends every BDO with a branch one message, e.g. *"YESTERDAY Sun 6 Dec
+  (CRDB): your branches served 21 agents, TZS 83,020,000 in 25 txns. NEW this month: 4 (...). Month so
+  far: 239 of your 700 agents served (34%), TZS ...; 461 still not served."* - with a per-branch line
+  when he holds more than one. Uploading the same day again replaces the message instead of adding
+  another; filling in an old day sends nothing.
+
+### Agent Locations
+- The progress card now counts up as each location is saved.
+
+Schema **v39** (applied automatically): `crdb_daily.new_month`. APP_VERSION 2.2.0, assets v121.
+
+---
+
 ## v2.1.0 — 2026-12-07 · The bank's serves count, and every agent's location
 
 ### Served in the CRDB file = served for the month

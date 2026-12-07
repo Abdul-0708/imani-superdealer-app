@@ -10,7 +10,7 @@ date_default_timezone_set('Africa/Dar_es_Salaam');
 /* Bumped with every release. The browser compares it against its own copy and
  * warns loudly if only SOME files were uploaded (the classic half-deploy that
  * makes buttons mysteriously stop working). */
-define('APP_VERSION', '2.1.0');
+define('APP_VERSION', '2.2.0');
 ini_set('display_errors', '0');
 
 function respond($data, $status = 200) {
@@ -366,6 +366,109 @@ function crdb_credit_served($month, $username) {
     $done += $ins->rowCount();
   }
   return array($done, $missing);
+}
+
+/*
+ * ONE DAY OF THE BANK'S FILE, BRANCH BY BRANCH (v2.2).
+ *
+ * For the day: in each branch, how many agents the bank served, for how
+ * much and in how many txns, and which of them were served for the FIRST
+ * time this month (new). Beside it the month so far: agents in the branch
+ * (his whole base), how many the bank has served, and the value. Agents the
+ * bank served who are not in our agent list come under branch ''.
+ */
+function crdb_branch_day($day) {
+  $pdo = db();
+  $month = substr($day, 0, 7);
+  $ex = perf_station_sql('a', $month);
+  $key = function ($b) { return strtolower(trim((string)$b)); };
+  $B = array();
+  $row = function ($name) {
+    return array('branch' => (string)$name, 'bdo' => '', 'bdoName' => '', 'base' => 0, 'yAgents' => 0, 'yValue' => 0, 'yVol' => 0,
+                 'newCount' => 0, 'newAgents' => array(), 'mAgents' => 0, 'mValue' => 0);
+  };
+  foreach ($pdo->query("SELECT a.branch, COUNT(*) n FROM agents a WHERE TRIM(a.branch) <> ''$ex GROUP BY a.branch")->fetchAll() as $r) {
+    $k = $key($r['branch']);
+    if (!isset($B[$k])) $B[$k] = $row(trim($r['branch']));
+    $B[$k]['base'] += (int)$r['n'];
+  }
+  $q = $pdo->prepare('SELECT d.acc, MAX(d.name) name, SUM(d.value) v, SUM(d.vol) n, MAX(d.new_month) nw, MAX(a.branch) branch
+                      FROM crdb_daily d LEFT JOIN agents a ON a.acc = d.acc
+                      WHERE d.day = ? GROUP BY d.acc ORDER BY v DESC');
+  $q->execute(array($day));
+  foreach ($q->fetchAll() as $r) {
+    $k = $key($r['branch']);
+    if (!isset($B[$k])) $B[$k] = $row(trim((string)$r['branch']));
+    $B[$k]['yAgents']++; $B[$k]['yValue'] += (int)$r['v']; $B[$k]['yVol'] += (int)$r['n'];
+    if ((int)$r['nw']) { $B[$k]['newCount']++; $B[$k]['newAgents'][] = array('acc' => (string)$r['acc'], 'name' => (string)$r['name'], 'value' => (int)$r['v']); }
+  }
+  $q = $pdo->prepare('SELECT MAX(a.branch) branch, s.acc, SUM(s.m_value) v
+                      FROM crdb_served s LEFT JOIN agents a ON a.acc = s.acc
+                      WHERE s.month = ? AND s.m_vol > 0 GROUP BY s.acc');
+  $q->execute(array($month));
+  foreach ($q->fetchAll() as $r) {
+    $k = $key($r['branch']);
+    if (!isset($B[$k])) $B[$k] = $row(trim((string)$r['branch']));
+    $B[$k]['mAgents']++; $B[$k]['mValue'] += (int)$r['v'];
+  }
+  $names = array();
+  foreach ($pdo->query("SELECT username, name FROM users WHERE role = 'bdo'")->fetchAll() as $r) $names[$r['username']] = (string)$r['name'];
+  foreach ($pdo->query('SELECT branch, bdo FROM bdo_branches')->fetchAll() as $r) {
+    $k = $key($r['branch']);
+    if (isset($B[$k])) { $B[$k]['bdo'] = (string)$r['bdo']; $B[$k]['bdoName'] = $names[$r['bdo']] ?? (string)$r['bdo']; }
+  }
+  $out = array_values($B);
+  usort($out, function ($a, $b) {
+    if ($a['branch'] === '' || $b['branch'] === '') return $a['branch'] === '' ? 1 : -1;
+    return ($b['yValue'] <=> $a['yValue']) ?: strcmp($a['branch'], $b['branch']);
+  });
+  return $out;
+}
+
+/*
+ * TELL EVERY BDO WHAT HIS BRANCHES DID YESTERDAY (v2.2), from the day's CRDB
+ * file: agents served, value, txns, the ones served for the first time this
+ * month, and where his whole base stands for the month. One message per BDO
+ * per day - uploading the same day again replaces it. Returns how many BDOs
+ * were told.
+ */
+function crdb_notify_bdos($day) {
+  $per = array();
+  foreach (crdb_branch_day($day) as $br) {
+    if ($br['bdo'] === '') continue;
+    $per[$br['bdo']][] = $br;
+  }
+  if (!$per) return 0;
+  $label = date('D j M', strtotime($day));
+  $tag = 'YESTERDAY ' . $label . ' (CRDB): ';
+  $del = db()->prepare("DELETE FROM messages WHERE from_user = 'system' AND kind = 'crdb' AND to_user = ? AND body LIKE ?");
+  $ins = db()->prepare("INSERT INTO messages (from_user, to_user, kind, body) VALUES ('system', ?, 'crdb', ?)");
+  $money = function ($n) { return 'TZS ' . number_format((float)$n); };
+  $told = 0;
+  foreach ($per as $bdo => $rows) {
+    $yA = 0; $yV = 0; $yN = 0; $base = 0; $mA = 0; $mV = 0; $new = array();
+    foreach ($rows as $r) {
+      $yA += $r['yAgents']; $yV += $r['yValue']; $yN += $r['yVol']; $base += $r['base']; $mA += $r['mAgents']; $mV += $r['mValue'];
+      foreach ($r['newAgents'] as $x) $new[] = $x['name'];
+    }
+    $body = $tag . ($yA
+      ? 'your branches served ' . $yA . ' agent' . ($yA === 1 ? '' : 's') . ', ' . $money($yV) . ' in ' . $yN . ' txns. '
+      : 'nobody in your branches was served. ');
+    $body .= count($new)
+      ? 'NEW this month: ' . count($new) . ' (' . implode(', ', array_slice($new, 0, 3)) . (count($new) > 3 ? ', +' . (count($new) - 3) . ' more' : '') . '). '
+      : 'No new agent served. ';
+    $body .= 'Month so far: ' . $mA . ' of your ' . $base . ' agents served' . ($base ? ' (' . round($mA / $base * 100) . '%)' : '') .
+             ', ' . $money($mV) . '; ' . max(0, $base - $mA) . ' still not served.';
+    if (count($rows) > 1) {
+      $bits = array();
+      foreach ($rows as $r) $bits[] = $r['branch'] . ' ' . $r['yAgents'] . '/' . $money($r['yValue']);
+      $body .= ' By branch: ' . implode(', ', $bits) . '.';
+    }
+    $del->execute(array($bdo, $tag . '%'));
+    $ins->execute(array($bdo, mb_substr($body, 0, 500)));
+    $told++;
+  }
+  return $told;
 }
 
 /* ---------- months ---------- */

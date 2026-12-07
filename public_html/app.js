@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.1.0';
+  var APP_VERSION = '2.2.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -2680,6 +2680,7 @@
         fmt(d.unserved) + ' ' + t('not served') + '</span>' +
         (d.closed ? ' <span class="note">' + t('The month is closed, so no served marks were added.') + '</span>'
           : ' <span class="pill ok">' + fmt(d.credited) + ' ' + t('agents newly marked served for the month') + '</span>') +
+        (d.told ? ' <span class="pill ok">' + fmt(d.told) + ' ' + t('BDOs told what their branches did yesterday') + '</span>' : '') +
         (d.notListed ? ' <span class="note">' + fmt(d.notListed) + ' ' + t('served agents are not in our agent list, so they could not be marked.') + '</span>' : '') +
         (d.latest ? '' : ' <span class="note">' + t('An older day than the newest one saved: only its own day was filled, the month lists stay on the newest file.') + '</span>');
       toast(t('CRDB file saved'), 'ok');
@@ -2754,14 +2755,15 @@
       kpiTile('zap', t('Idle yesterday'), fmt(Math.max(0, L.mAgents - L.yAgents)), null, null,
         t('served this month, nothing yesterday')) +
       '</div>';
-    var tab = state._crdbTab || 'tills';
+    var tab = state._crdbTab || 'yday';
     if (!d.manager && tab === 'tills' && !(d.tills || []).length) tab = 'bdos';
-    var tabs = [['tills', t('Tills') + ' (' + (d.tills || []).length + ')'], ['bdos', d.manager ? t('BDOs') : t('Me')],
+    var newN = (d.branchDay || []).reduce(function (s0, b) { return s0 + b.newCount; }, 0);
+    var tabs = [['yday', t('Yesterday by branch') + (newN ? ' (' + newN + ' ' + t('new') + ')' : '')], ['tills', t('Tills') + ' (' + (d.tills || []).length + ')'], ['bdos', d.manager ? t('BDOs') : t('Me')],
       ['served', t('Served') + ' (' + fmt((d.served || []).length) + ')'], ['unserved', t('Not served') + ' (' + fmt((d.unserved || []).length) + ')']]
       .map(function (x) {
         return '<button class="role-chip' + (x[0] === tab ? ' active' : '') + '" data-action="crdbTab" data-v="' + x[0] + '">' + esc(x[1]) + '</button>';
       }).join('');
-    var body = tab === 'tills' ? crdbTillsHtml(d) : tab === 'bdos' ? crdbBdosHtml(d) : tab === 'served' ? crdbServedHtml(d) : crdbUnservedHtml(d);
+    var body = tab === 'yday' ? crdbBranchDayHtml(d) : tab === 'tills' ? crdbTillsHtml(d) : tab === 'bdos' ? crdbBdosHtml(d) : tab === 'served' ? crdbServedHtml(d) : crdbUnservedHtml(d);
     return '<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:10px">' + chips + '<div class="spacer"></div>' +
       '<button class="ghost mini" data-action="crdbExcel">' + svg('download') + ' Excel</button>' +
       (d.manager ? '<button class="ghost mini" data-action="crdbErase" data-v="' + esc(d.month) + '">' + t('Remove this month') + '</button>' : '') + '</div>' +
@@ -2770,6 +2772,36 @@
       ' &middot; ' + fmt(servedPct) + '% ' + t('of mapped agents served') + '</p>' +
       tiles + crdbTrendHtml(days) +
       '<div class="role-chips" style="margin-top:14px">' + tabs + '</div>' + body;
+  }
+  /*
+   * YESTERDAY, BRANCH BY BRANCH (v2.2): agents the bank served, value, txns,
+   * and the ones served for the first time this month - beside the month so
+   * far for every agent in the branch.
+   */
+  function crdbBranchDayHtml(d) {
+    var B = d.branchDay || [];
+    var rows = B.map(function (b) {
+      var cov = crdbPct(b.mAgents, b.base);
+      var news = b.newAgents.map(function (x) {
+        return '<div class="crdb-new"><span class="pill ok">' + t('New') + '</span> ' + esc(x.name || x.acc) + ' <span class="note">' + esc(x.acc) + ' &middot; ' + fmt(x.value) + '</span></div>';
+      }).join('');
+      return '<tr data-s="' + esc(((b.branch || '') + ' ' + (b.bdoName || '')).toLowerCase()) + '">' +
+        '<td class="c-name"><b>' + esc(b.branch || t('Not in our agent list')) + '</b>' + (b.bdoName ? '<div class="note">' + esc(b.bdoName) + '</div>' : '') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Served yesterday')) + '">' + (b.yAgents ? '<b>' + fmt(b.yAgents) + '</b> ' + t('agents') + '<div class="note">' + fmt(b.yVol) + ' ' + t('txns') + '</div>'
+          : '<span class="crdb-down">' + t('nobody') + '</span>') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Value yesterday')) + '">' + (b.yValue ? fmt(b.yValue) : '-') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('New this month')) + '">' + (b.newCount ? '<b class="crdb-up">' + fmt(b.newCount) + '</b>' + news : '<span class="note">' + t('none') + '</span>') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Month so far')) + '">' + (b.base ? fmt(b.mAgents) + ' / ' + fmt(b.base) + ' <span class="tile-pct ' + pctBand(cov) + '">' + cov + '%</span>' : fmt(b.mAgents)) +
+          '<div class="note">' + crdbMoney(b.mValue) + ' TZS' + (b.base ? ' &middot; ' + fmt(Math.max(0, b.base - b.mAgents)) + ' ' + t('not served') : '') + '</div></td></tr>';
+    }).join('') || '<tr><td colspan="5">' + emptyState('chart', t('Nothing yet'), d.manager ? '' : t('No branch is assigned to you. Ask your OM.')) + '</td></tr>';
+    var tot = B.reduce(function (s0, b) { return { a: s0.a + b.yAgents, v: s0.v + b.yValue, n: s0.n + b.newCount }; }, { a: 0, v: 0, n: 0 });
+    return '<div class="panel"><h2>' + svg('cal') + t('Yesterday by branch') + ' &middot; ' + esc(crdbDayText(d.last)) + '</h2>' +
+      '<p class="note">' + (d.manager ? '' : t('Your branches') + '. ') + fmt(tot.a) + ' ' + t('agents served') + ', ' + fmt(tot.v) + ' TZS, ' +
+      '<b class="' + (tot.n ? 'crdb-up' : '') + '">' + fmt(tot.n) + ' ' + t('new this month') + '</b> ' +
+      t('(served yesterday for the first time this month). Month so far counts every agent in the branch.') + '</p>' +
+      crdbSearchBox(B.length) +
+      '<div class="tablewrap cardwrap"><table class="cardable"><thead><tr><th>' + t('Branch') + '</th><th>' + t('Served yesterday') + '</th><th>' + t('Value yesterday') +
+      '</th><th>' + t('New this month') + '</th><th>' + t('Month so far') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
   }
   /* yesterday's float, day by day: one bar per report day */
   function crdbTrendHtml(days) {
@@ -2842,7 +2874,7 @@
     var rows = S.map(function (a, i) {
       return '<tr data-s="' + esc((a.name + ' ' + a.acc + ' ' + a.branch + ' ' + a.bdoName + ' ' + a.tills).toLowerCase()) + '">' +
         '<td class="c-meta" data-l="No.">' + (i + 1) + '</td>' +
-        '<td class="c-name">' + esc(a.name || '-') + '<div class="note">' + esc(a.acc) + '</div></td>' +
+        '<td class="c-name">' + esc(a.name || '-') + (a.isNew ? ' <span class="pill ok">' + t('New yesterday') + '</span>' : '') + '<div class="note">' + esc(a.acc) + '</div></td>' +
         '<td class="c-meta" data-l="branch">' + esc(a.branch || '-') + (a.bdoName ? '<div class="note">' + esc(a.bdoName) + '</div>' : '') +
           (a.id ? '' : '<div class="note">' + t('Not in the agent list') + '</div>') + '</td>' +
         '<td class="c-meta" data-l="' + esc(t('MTD float')) + '"><b>' + fmt(a.mValue) + '</b><div class="note">' + a.mVol + ' ' + t('txns') + '</div></td>' +
@@ -2913,6 +2945,11 @@
       return { 'Day': x.day, 'Yesterday float (TZS)': x.yValue, 'Yesterday txns': x.yVol, 'Agents served that day': x.yAgents,
         'MTD float (TZS)': x.mValue, 'MTD txns': x.mVol, 'Served MTD': x.mAgents, 'Mapped': x.mapped, 'Not served MTD': x.unserved };
     })), 'Days');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.branchDay || []).map(function (b) {
+      return { 'Branch': b.branch || 'Not in our agent list', 'BDO': b.bdoName, 'Served yesterday': b.yAgents, 'Value yesterday': b.yValue, 'Txns yesterday': b.yVol,
+        'New this month': b.newCount, 'New agents': b.newAgents.map(function (x) { return x.name + ' (' + x.acc + ')'; }).join(', '),
+        'Agents in branch': b.base, 'Served this month': b.mAgents, 'Value this month': b.mValue };
+    })), 'Yesterday by branch');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.tills || []).map(function (x) {
       return { 'Till (POS)': x.pos, 'Name': x.label, 'Held by': x.bdoName, 'Location': x.location, 'Yesterday float': x.yValue, 'Yesterday txns': x.yVol,
         'MTD float': x.mValue, 'MTD txns': x.mVol, 'Agents': x.agents, 'Float out': x.outValue, 'Float back': x.inValue,
@@ -3011,9 +3048,7 @@
       d.byRound ? t('No branch is assigned and the round is empty this month.') : t('No agents in these branches.')) + '</td></tr>';
     var p = crdbPct(got, I.length);
     return (d.manager ? '<div class="row" style="margin-bottom:10px"><button class="ghost mini" data-action="locBdo" data-v="">&larr; ' + t('All BDOs') + '</button></div>' : '') +
-      '<div class="grid cards" style="margin-bottom:14px">' +
-      kpiTile('pin', (d.manager ? d.bdoName + ': ' : '') + t('agents with a location'), fmt(got) + ' / ' + fmt(I.length), got, I.length,
-        fmt(I.length - got) + ' ' + t('still to find')) + '</div>' +
+      '<div class="grid cards" id="locTile" style="margin-bottom:14px">' + locTileHtml(d) + '</div>' +
       '<div class="panel"><p class="note">' + (d.byRound ? t('No branch assigned - this is the round for') + ' ' + esc(monthText(d.month)) + '.'
         : t('Branches') + ': ' + esc(d.branches.join(', '))) +
       (d.crdbMonth ? ' &middot; ' + t('Bank status from the CRDB file of') + ' ' + esc(monthText(d.crdbMonth)) + '.' : '') + '</p>' +
@@ -3023,6 +3058,11 @@
       '<div class="tablewrap cardwrap"><table class="cardable"><thead><tr><th>No.</th><th>' + t('Agent') + '</th><th>' + t('Branch') + '</th><th>' + t('Phone') +
       '</th><th>' + t('This month') + '</th><th>' + t('Location') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       (p === 100 && I.length ? '<p class="note crdb-up">' + t('Every agent has a location.') + '</p>' : '') + '</div>';
+  }
+  function locTileHtml(d) {
+    var I = d.items || [], got = I.filter(function (a) { return (a.physical_location || '').trim(); }).length;
+    return kpiTile('pin', (d.manager ? d.bdoName + ': ' : '') + t('agents with a location'), fmt(got) + ' / ' + fmt(I.length), got, I.length,
+      fmt(I.length - got) + ' ' + t('still to find'));
   }
   function locMatch(a, k) {
     var has = !!(a.physical_location || '').trim();
@@ -3054,6 +3094,7 @@
         tr.classList.add('loc-done');
       }
       var I = state._loc.items, got = I.filter(function (x) { return (x.physical_location || '').trim(); }).length;
+      var tl = elById('locTile'); if (tl) tl.innerHTML = locTileHtml(state._loc);
       toast(t('Location saved') + ' - ' + fmt(got) + ' / ' + fmt(I.length), 'ok');
       /* jump to the next empty box */
       var next = Array.prototype.slice.call(document.querySelectorAll('#locBox .loc-quick input')).filter(function (x) { return x.offsetParent; })[0];
