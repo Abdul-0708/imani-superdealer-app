@@ -5,6 +5,36 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.1.0 — 2026-12-07 · The bank's serves count, and every agent's location
+
+### Served in the CRDB file = served for the month
+- Every CRDB upload now gives the month's **served** mark to every agent the bank shows with a
+  transaction this month, unless somebody already holds it (a BDO's own tick is never moved).
+- The credit goes to the BDO who has the agent in **his round** this month; if nobody does, the BDO of
+  **his branch**; if he has no branch BDO, the BDO **holding the till** that served him; otherwise
+  *unassigned*. A branch officer's score counts every served agent in his branches, so the bank's
+  serves reach his performance either way.
+- These marks are the bank's record: no receipt is asked and no performance file flags them. A
+  closed month is left alone. **Remove this month** on the CRDB tab takes the file's marks off too.
+- The upload result says how many agents were newly marked served, and how many served agents are
+  not in our agent list (they cannot be marked until they are added).
+- The **Served** list on the CRDB tab shows who holds each agent's served mark and where it came
+  from (bank file, his own tick, or the performance file).
+
+### Agent Locations - a new sidebar window
+- **BDO:** every agent in his branches (or his round, if he has no branch), **served or not**, with a
+  box on each row to type where the agent is - Save or Enter, and the cursor moves to the next empty
+  box. Filters: Missing, All, Served by the bank, Not served by the bank. A progress tile shows how
+  many have a location.
+- **Office:** each BDO's agents, how many have a location and how many are missing, plus the agents
+  in no BDO's branch. **Open** shows that BDO's list.
+- Every location saved here is stamped with the officer's name and kept in the location history,
+  as everywhere else.
+
+No schema change. APP_VERSION 2.1.0, assets bumped to v120.
+
+---
+
 ## v2.0.0 — 2026-12-07 · CRDB Daily: the bank's own file, every morning
 
 ### A new sidebar window: CRDB Daily

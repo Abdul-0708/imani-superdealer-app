@@ -1421,3 +1421,8 @@ body.light :where(#view) :where(input,select,textarea):not(.panel *):not(.card *
 .crdb-share{height:5px;border-radius:4px;background:var(--line);margin-top:4px;overflow:hidden;max-width:140px}
 .crdb-share i{display:block;height:100%;background:var(--fire2)}
 tr.crdb-wrong td{background:rgba(255,107,94,.07)}
+/* agent locations (v2.1): type the place straight into the row */
+.loc-quick{display:flex;gap:6px;align-items:center;min-width:220px}
+.loc-quick input{flex:1;min-width:0;padding:7px 10px}
+.loc-quick .btn.mini{padding:6px 12px}
+tr.loc-done td{background:rgba(143,209,79,.08)}

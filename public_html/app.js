@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.0.0';
+  var APP_VERSION = '2.1.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -926,6 +926,8 @@
     { key: 'unserved',    label: 'Unserved Last Month', icon: 'alert' },
     /* the bank's own daily servicing file (v2.0) */
     { key: 'crdb',        label: 'CRDB Daily',  icon: 'chart' },
+    /* every agent's physical location, served or not (v2.1) */
+    { key: 'locations',   label: 'Agent Locations', icon: 'pin' },
     { key: 'performance', label: 'Performance', icon: 'percent' },
     { key: 'reports',     label: 'Reports',     icon: 'upload' },
     { key: 'bdos',        label: 'Team',        icon: 'users' },
@@ -1212,6 +1214,7 @@
       if (m.key === 'race' && (isManager() || can('mybase', 'v'))) out.push(m);
       if (m.key === 'unserved' && (isManager() || can('mybase', 'v'))) out.push(m);
       if (m.key === 'crdb' && (isManager() || can('mybase', 'v'))) out.push(m);
+      if (m.key === 'locations' && (isManager() || can('mybase', 'v'))) out.push(m);
       /* the officer window - the team leader above all, since approving route
        * plans and float shortages is his job */
       if (m.key === 'bdos' && (isManager() || (!isFieldUser() && can('reports', 'v')))) out.push(m);
@@ -1266,7 +1269,7 @@
    * B..."), so the bar gets its own short forms. Same destination, fewer
    * letters - a truncated label teaches nobody anything. */
   var BOTNAV_SHORT = {
-    mybase: 'My Base', daily: 'Report', agents: 'Agents', dashboard: 'Home', race: 'Txn Acc', unserved: 'Unserved', crdb: 'CRDB',
+    mybase: 'My Base', daily: 'Report', agents: 'Agents', dashboard: 'Home', race: 'Txn Acc', unserved: 'Unserved', crdb: 'CRDB', locations: 'Locations',
     bdos: 'BDOs', inbox: 'Messages', upload: 'Upload',
     targets: 'Targets', commission: 'Commission', data: 'Settings'
   };
@@ -1409,6 +1412,7 @@
     else if (key === 'race') viewRace(v);
     else if (key === 'unserved') viewUnserved(v);
     else if (key === 'crdb') viewCrdb(v);
+    else if (key === 'locations') viewLocations(v);
     else if (key === 'fuel') viewFuel(v);
     else if (key === 'mybase') viewMyBase(v);
     else if (key === 'daily') viewDaily(v);
@@ -2674,6 +2678,9 @@
       var fi = elById('crdbFile'); if (fi) fi.value = '';
       if (box) box.innerHTML = '<span class="pill ok">' + t('Saved') + ' ' + esc(crdbDayText(d.day)) + ': ' + fmt(d.servedRows) + ' ' + t('rows') + ', ' +
         fmt(d.unserved) + ' ' + t('not served') + '</span>' +
+        (d.closed ? ' <span class="note">' + t('The month is closed, so no served marks were added.') + '</span>'
+          : ' <span class="pill ok">' + fmt(d.credited) + ' ' + t('agents newly marked served for the month') + '</span>') +
+        (d.notListed ? ' <span class="note">' + fmt(d.notListed) + ' ' + t('served agents are not in our agent list, so they could not be marked.') + '</span>' : '') +
         (d.latest ? '' : ' <span class="note">' + t('An older day than the newest one saved: only its own day was filled, the month lists stay on the newest file.') + '</span>');
       toast(t('CRDB file saved'), 'ok');
       state._crdbMonth = d.month;
@@ -2841,14 +2848,17 @@
         '<td class="c-meta" data-l="' + esc(t('MTD float')) + '"><b>' + fmt(a.mValue) + '</b><div class="note">' + a.mVol + ' ' + t('txns') + '</div></td>' +
         '<td class="c-meta" data-l="' + esc(t('Out / back')) + '">' + crdbMoney(a.outValue) + ' / ' + crdbMoney(a.inValue) + '</td>' +
         '<td class="c-meta" data-l="' + esc(t('Yesterday')) + '">' + (a.yValue ? '<span class="pill ok">' + fmt(a.yValue) + '</span>' : '-') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Served mark')) + '">' + (a.creditTo ? esc(a.creditTo) +
+          '<div class="note">' + (a.creditBy === 'crdb' ? t('from the bank file') : a.creditBy === 'bdo' ? t('his own tick') : t('from the performance file')) + '</div>'
+          : (a.id ? '<span class="note">' + t('next upload') + '</span>' : '-')) + '</td>' +
         '<td class="c-meta" data-l="' + esc(t('Tills')) + '">' + esc(a.tills.split(' ').map(function (p) { return p.slice(-3); }).join(', ')) + '</td>' +
         '<td class="c-meta" data-l="phone">' + (a.phone ? telHtml(a.phone) : '-') + '</td></tr>';
-    }).join('') || '<tr><td colspan="8">' + emptyState('users', t('Nobody yet'), d.manager ? '' : t('No agent in your branches is served yet this month.')) + '</td></tr>';
+    }).join('') || '<tr><td colspan="9">' + emptyState('users', t('Nobody yet'), d.manager ? '' : t('No agent in your branches is served yet this month.')) + '</td></tr>';
     return '<div class="panel"><h2>' + svg('check') + t('Served this month, by the bank') + ' (' + fmt(S.length) + ')</h2>' +
       (!d.manager ? '<p class="note">' + t('Your branches') + ': ' + esc((d.branches || []).join(', ') || '-') + '</p>' : '') +
       crdbSearchBox(S.length) +
       '<div class="tablewrap cardwrap"><table class="cardable"><thead><tr><th>No.</th><th>' + t('Agent') + '</th><th>' + t('Branch') + '</th><th>' + t('MTD float') +
-      '</th><th>' + t('Out / back') + '</th><th>' + t('Yesterday') + '</th><th>' + t('Tills') + '</th><th>' + t('Phone') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+      '</th><th>' + t('Out / back') + '</th><th>' + t('Yesterday') + '</th><th>' + t('Served mark') + '</th><th>' + t('Tills') + '</th><th>' + t('Phone') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
   }
   function crdbUnservedHtml(d) {
     var U = d.unserved || [];
@@ -2915,13 +2925,140 @@
     })), 'BDOs');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.served || []).map(function (a) {
       return { 'Agent': a.acc, 'Name': a.name, 'Branch': a.branch, 'BDO': a.bdoName, 'MTD float': a.mValue, 'MTD txns': a.mVol,
-        'Float out': a.outValue, 'Float back': a.inValue, 'Yesterday': a.yValue, 'Tills': a.tills, 'Phone': a.phone, 'Location': a.location };
+        'Float out': a.outValue, 'Float back': a.inValue, 'Yesterday': a.yValue, 'Served mark': a.creditTo, 'Tills': a.tills, 'Phone': a.phone, 'Location': a.location };
     })), 'Served');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.unserved || []).map(function (a) {
       return { 'Agent': a.acc, 'Name': a.name, 'Branch': a.branch, 'BDO': a.bdoName, 'Phone': a.phone, 'Location': a.location,
         'Last served by the bank': a.lastDay, 'Ticked served by': a.tickedByName };
     })), 'Not served');
     XLSX.writeFile(wb, 'CRDB daily - ' + (d.last || d.month) + '.xlsx');
+  }
+  /*
+   * AGENT LOCATIONS (v2.1). Every agent a BDO answers for - served or not -
+   * with a box to type the place straight into for the ones that have none.
+   * The office sees how far each BDO has got and can open any BDO's list.
+   */
+  function viewLocations(v) {
+    var mgr = isManager();
+    v.innerHTML = '<h1 class="page-title">' + t('Agent Locations') + '</h1>' +
+      '<p class="page-sub">' + (mgr
+        ? t('How many of each BDO\'s agents have a physical location. Open a BDO to see his list.')
+        : t('Every agent in your branches, served or not. Type where each one is - a place a colleague can find.')) + '</p>' +
+      '<div id="locBox"><div class="note">' + t('Loading') + '...</div></div>';
+    locLoad(mgr ? (state._locBdo || '') : '');
+  }
+  function locLoad(bdo) {
+    api('locations_get', { qs: bdo ? '&bdo=' + encodeURIComponent(bdo) : '' }).then(function (d) {
+      state._loc = d;
+      locPaint();
+    }).catch(function (e) { var b = elById('locBox'); if (b) b.innerHTML = errBox(e); });
+  }
+  function locPaint() {
+    var d = state._loc, box = elById('locBox');
+    if (!d || !box) return;
+    box.innerHTML = (d.manager && !d.items.length && d.summary.length) ? locSummaryHtml(d) : locListHtml(d);
+    locFilter();
+    var sb = elById('locSearch');
+    if (sb) { sb.value = state._locQ || ''; sb.addEventListener('input', function () { state._locQ = sb.value; locFilter(); }); locFilter(); }
+  }
+  function locSummaryHtml(d) {
+    var S = d.summary.slice().sort(function (a, b) { return (b.total - b.located) - (a.total - a.located); });
+    var tot = S.reduce(function (s, x) { return s + x.total; }, 0), got = S.reduce(function (s, x) { return s + x.located; }, 0);
+    var rows = S.map(function (x) {
+      var p = crdbPct(x.located, x.total);
+      return '<tr><td class="c-name"><b>' + esc(x.name) + '</b><div class="note">' + esc(x.branches.join(', ') || t('no branch - his round')) + '</div></td>' +
+        '<td class="c-meta" data-l="' + esc(t('Agents')) + '">' + fmt(x.total) + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('With location')) + '">' + fmt(x.located) + (x.total ? ' <span class="tile-pct ' + pctBand(p) + '">' + p + '%</span>' : '') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('Missing')) + '">' + (x.total - x.located ? '<span class="crdb-down">' + fmt(x.total - x.located) + '</span>' : '<span class="crdb-up">0</span>') + '</td>' +
+        '<td><button class="ghost mini" data-action="locBdo" data-v="' + esc(x.bdo) + '">' + t('Open') + '</button></td></tr>';
+    }).join('');
+    return '<div class="grid cards" style="margin-bottom:14px">' +
+      kpiTile('pin', t('Agents with a location'), fmt(got) + ' / ' + fmt(tot), got, tot, t('in the BDOs\' branches')) +
+      kpiTile('alert', t('Still missing'), fmt(tot - got), null, null, '') +
+      (d.noBranch && d.noBranch.total ? kpiTile('users', t('In no BDO\'s branch'), fmt(d.noBranch.total), d.noBranch.located, d.noBranch.total,
+        fmt(d.noBranch.located) + ' ' + t('with a location')) : '') + '</div>' +
+      '<div class="panel"><h2>' + svg('pin') + t('Each BDO') + '</h2><div class="tablewrap cardwrap"><table class="cardable"><thead><tr><th>' + t('BDO') +
+      '</th><th>' + t('Agents') + '</th><th>' + t('With location') + '</th><th>' + t('Missing') + '</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+  }
+  function locListHtml(d) {
+    var I = d.items || [];
+    var got = I.filter(function (a) { return (a.physical_location || '').trim(); }).length;
+    var canEdit = can('mybase', 'e');
+    var f = state._locF || 'missing';
+    var count = function (k) { return I.filter(function (a) { return locMatch(a, k); }).length; };
+    var chips = [['missing', t('Missing')], ['all', t('All')], ['bank', t('Served by the bank')], ['nobank', t('Not served by the bank')]]
+      .map(function (x) {
+        return '<button class="role-chip' + (x[0] === f ? ' active' : '') + '" data-action="locF" data-v="' + x[0] + '">' + esc(x[1]) + ' (' + fmt(count(x[0])) + ')</button>';
+      }).join('');
+    var rows = I.map(function (a, i) {
+      var loc = (a.physical_location || '').trim();
+      var bank = a.bank === 'served' ? '<span class="pill ok">' + t('Bank: served') + '</span>'
+        : a.bank === 'unserved' ? '<span class="pill bad">' + t('Bank: not served') + '</span>' : '<span class="note">-</span>';
+      var cell = loc ? locCellHtml(a)
+        : (canEdit ? '<div class="loc-quick"><input id="lq' + a.id + '" placeholder="' + esc(t('e.g. Sakina, near the mosque')) + '">' +
+            '<button class="btn mini" data-action="locQuick" data-id="' + a.id + '">' + t('Save') + '</button></div>'
+          : '<span class="pill bad">missing</span>');
+      return '<tr id="lr' + a.id + '" data-k="' + (loc ? 'has' : 'missing') + ' ' + (a.bank || 'none') + '" data-s="' +
+        esc(((a.name || '') + ' ' + (a.acc || '') + ' ' + (a.branch || '') + ' ' + loc).toLowerCase()) + '">' +
+        '<td class="c-meta" data-l="No.">' + (i + 1) + '</td>' +
+        '<td class="c-name">' + esc(a.name || '-') + '<div class="note">' + esc(a.acc) + '</div></td>' +
+        '<td class="c-meta" data-l="branch">' + esc(a.branch || '-') + '</td>' +
+        '<td class="c-meta" data-l="phone">' + (a.phone ? telHtml(a.phone) : '-') + '</td>' +
+        '<td class="c-meta" data-l="' + esc(t('This month')) + '">' + bank +
+          (a.servedByName ? '<div class="note">' + t('served mark') + ': ' + esc(a.servedByName) + '</div>' : '') + '</td>' +
+        '<td class="c-meta loc-td" data-l="location">' + cell + '</td></tr>';
+    }).join('') || '<tr><td colspan="6">' + emptyState('pin', t('No agents'),
+      d.byRound ? t('No branch is assigned and the round is empty this month.') : t('No agents in these branches.')) + '</td></tr>';
+    var p = crdbPct(got, I.length);
+    return (d.manager ? '<div class="row" style="margin-bottom:10px"><button class="ghost mini" data-action="locBdo" data-v="">&larr; ' + t('All BDOs') + '</button></div>' : '') +
+      '<div class="grid cards" style="margin-bottom:14px">' +
+      kpiTile('pin', (d.manager ? d.bdoName + ': ' : '') + t('agents with a location'), fmt(got) + ' / ' + fmt(I.length), got, I.length,
+        fmt(I.length - got) + ' ' + t('still to find')) + '</div>' +
+      '<div class="panel"><p class="note">' + (d.byRound ? t('No branch assigned - this is the round for') + ' ' + esc(monthText(d.month)) + '.'
+        : t('Branches') + ': ' + esc(d.branches.join(', '))) +
+      (d.crdbMonth ? ' &middot; ' + t('Bank status from the CRDB file of') + ' ' + esc(monthText(d.crdbMonth)) + '.' : '') + '</p>' +
+      '<div class="role-chips">' + chips + '</div>' +
+      (I.length > 8 ? '<div class="field" style="margin-bottom:10px"><label>' + t('Search') + '</label><input id="locSearch" autocomplete="off" placeholder="' +
+        esc(t('name, acc, branch, place...')) + '"></div>' : '') +
+      '<div class="tablewrap cardwrap"><table class="cardable"><thead><tr><th>No.</th><th>' + t('Agent') + '</th><th>' + t('Branch') + '</th><th>' + t('Phone') +
+      '</th><th>' + t('This month') + '</th><th>' + t('Location') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      (p === 100 && I.length ? '<p class="note crdb-up">' + t('Every agent has a location.') + '</p>' : '') + '</div>';
+  }
+  function locMatch(a, k) {
+    var has = !!(a.physical_location || '').trim();
+    return k === 'all' ? true : k === 'missing' ? !has : k === 'bank' ? a.bank === 'served' : a.bank !== 'served';
+  }
+  /* the chip and the search together decide which rows show - no repaint, so a typed box is never lost */
+  function locFilter() {
+    var box = elById('locBox'); if (!box) return;
+    var f = state._locF || 'missing', q = (state._locQ || '').trim().toLowerCase();
+    box.querySelectorAll('tbody tr[data-k]').forEach(function (tr) {
+      var k = tr.getAttribute('data-k');
+      var ok = f === 'all' || (f === 'missing' && k.indexOf('missing') === 0) || (f === 'bank' && / served$/.test(k)) || (f === 'nobank' && !/ served$/.test(k));
+      tr.style.display = ok && (!q || tr.getAttribute('data-s').indexOf(q) >= 0) ? '' : 'none';
+    });
+  }
+  function locQuickSave(id) {
+    var inp = elById('lq' + id); if (!inp) return;
+    var val = inp.value.trim();
+    if (val.length < 3) { toast(t('Describe the place properly - a few words a colleague can follow'), 'warn'); inp.focus(); return; }
+    api('agent_location_set', { body: { agentId: Number(id), location: val } }).then(function (r) {
+      var a = ((state._loc || {}).items || []).filter(function (x) { return x.id === Number(id); })[0];
+      if (a) { a.physical_location = val; a.locBy = r.locBy; a.locByName = r.locByName; a.locAt = new Date().toISOString().slice(0, 10); }
+      /* the row stays where it is, now with its place - no repaint, nothing else typed is lost */
+      var tr = elById('lr' + id);
+      if (tr && a) {
+        tr.querySelector('.loc-td').innerHTML = locCellHtml(a);
+        tr.setAttribute('data-k', 'has ' + (a.bank || 'none'));
+        tr.setAttribute('data-s', tr.getAttribute('data-s') + ' ' + val.toLowerCase());
+        tr.classList.add('loc-done');
+      }
+      var I = state._loc.items, got = I.filter(function (x) { return (x.physical_location || '').trim(); }).length;
+      toast(t('Location saved') + ' - ' + fmt(got) + ' / ' + fmt(I.length), 'ok');
+      /* jump to the next empty box */
+      var next = Array.prototype.slice.call(document.querySelectorAll('#locBox .loc-quick input')).filter(function (x) { return x.offsetParent; })[0];
+      if (next) next.focus();
+    }).catch(function (e) { toast(e.message, 'err'); });
   }
   function unservedExcel() {
     var d = state._uns; if (!d || !(d.items || []).length) { toast(t('Nothing to download'), 'warn'); return; }
@@ -8582,6 +8719,13 @@
     if (a === 'wrDownload') { wrDownload(); return; }
     if (a === 'unservedUpload') { unservedUpload(); return; }
     if (a === 'crdbSave') { crdbSave(); return; }
+    if (a === 'locBdo') { state._locBdo = node.getAttribute('data-v'); state._locQ = ''; locLoad(state._locBdo); return; }
+    if (a === 'locF') {
+      state._locF = node.getAttribute('data-v');
+      document.querySelectorAll('#locBox [data-action=locF]').forEach(function (c) { c.classList.toggle('active', c === node); });
+      locFilter(); return;
+    }
+    if (a === 'locQuick') { locQuickSave(node.getAttribute('data-id')); return; }
     if (a === 'crdbMonth') { state._crdbMonth = node.getAttribute('data-v'); crdbLoad(state._crdbMonth); return; }
     if (a === 'crdbTab') { state._crdbTab = node.getAttribute('data-v'); state._crdbQ = ''; crdbPaint(); return; }
     if (a === 'crdbExcel') { crdbExcel(); return; }
@@ -8913,7 +9057,11 @@
     if (e.target && e.target.id === 'loginForm') { e.preventDefault(); doLogin(); }
     if (e.target && e.target.id === 'twofaForm') { e.preventDefault(); do2fa(); }
   }
-  function onKeydown(e) { if (e.key === 'Escape') closeModal(); }
+  function onKeydown(e) {
+    if (e.key === 'Escape') closeModal();
+    /* Enter in an agent-location box saves it (v2.1) */
+    if (e.key === 'Enter' && e.target && e.target.id && /^lq\d+$/.test(e.target.id)) { e.preventDefault(); locQuickSave(e.target.id.slice(2)); }
+  }
 
   document.addEventListener('click', onClick);
   document.addEventListener('change', onChange);

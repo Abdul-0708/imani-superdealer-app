@@ -10,7 +10,7 @@ date_default_timezone_set('Africa/Dar_es_Salaam');
 /* Bumped with every release. The browser compares it against its own copy and
  * warns loudly if only SOME files were uploaded (the classic half-deploy that
  * makes buttons mysteriously stop working). */
-define('APP_VERSION', '2.0.0');
+define('APP_VERSION', '2.1.0');
 ini_set('display_errors', '0');
 
 function respond($data, $status = 200) {
@@ -317,6 +317,55 @@ function set_agent_location($agentId, $loc, $username, $isNew = false) {
   db()->prepare('INSERT INTO agent_location_log (agent_id, old_loc, new_loc, by_user) VALUES (?,?,?,?)')
       ->execute(array($agentId, mb_substr($old, 0, 255), $loc, (string)$username));
   return true;
+}
+
+/*
+ * THE BANK SAYS HE WAS SERVED, SO HE WAS (v2.1).
+ *
+ * Every agent the CRDB file shows with a transaction this month gets the
+ * month's "served" mark, unless somebody already holds it - a BDO's own tick
+ * is never moved. Credit goes to the BDO who has him in his round this month,
+ * else the BDO of his branch, else the BDO holding the till that served him,
+ * else 'unassigned'. Marks carry source 'crdb': no proof is asked and no
+ * performance file flags them, because they ARE the bank's record. A branch
+ * officer's score counts every served agent in his branches whoever holds the
+ * mark, so the bank's serves reach his performance either way.
+ * Returns array(credited, not in the agent list). A closed month is left alone.
+ */
+function crdb_credit_served($month, $username) {
+  if (month_status($month) === 'CLOSED') return array(0, 0);
+  $pdo = db();
+  $base = array();
+  $q = $pdo->prepare('SELECT agent_id, bdo FROM base WHERE month = ?');
+  $q->execute(array($month));
+  foreach ($q->fetchAll() as $r) $base[(int)$r['agent_id']] = (string)$r['bdo'];
+  $branchOf = array();
+  foreach ($pdo->query('SELECT branch, bdo FROM bdo_branches')->fetchAll() as $r) $branchOf[strtolower(trim($r['branch']))] = (string)$r['bdo'];
+  /* one row per agent the bank served: our id, his branch, the first till with a holder */
+  $q = $pdo->prepare("SELECT s.acc, MAX(a.id) agent_id, MAX(a.branch) branch,
+                             MIN(CASE WHEN t.bdo <> '' THEN CONCAT(s.pos, '|', t.bdo) END) till
+                      FROM crdb_served s
+                      LEFT JOIN agents a ON a.acc = s.acc
+                      LEFT JOIN crdb_tills t ON t.pos = s.pos
+                      WHERE s.month = ? AND s.m_vol > 0
+                      GROUP BY s.acc");
+  $q->execute(array($month));
+  $has = $pdo->prepare("SELECT 1 FROM agent_month_kpi WHERE month = ? AND agent_id = ? AND kpi = 'served'");
+  $ins = $pdo->prepare("INSERT IGNORE INTO agent_month_kpi (month, agent_id, kpi, bdo, source, awarded_by) VALUES (?,?, 'served', ?, 'crdb', ?)");
+  $done = 0; $missing = 0;
+  foreach ($q->fetchAll() as $r) {
+    if ($r['agent_id'] === null) { $missing++; continue; }
+    $id = (int)$r['agent_id'];
+    $has->execute(array($month, $id));
+    if ($has->fetch()) continue;
+    $who = $base[$id] ?? '';
+    if ($who === '') $who = $branchOf[strtolower(trim((string)$r['branch']))] ?? '';
+    if ($who === '' && $r['till']) { $p = explode('|', (string)$r['till'], 2); $who = $p[1] ?? ''; }
+    if ($who === '') $who = 'unassigned';
+    $ins->execute(array($month, $id, $who, (string)$username));
+    $done += $ins->rowCount();
+  }
+  return array($done, $missing);
 }
 
 /* ---------- months ---------- */

@@ -6008,6 +6008,77 @@ try {
       respond(array('ok' => true, 'changed' => $changed, 'locBy' => $u['username'], 'locByName' => (string)$u['name']));
     }
 
+    /*
+     * AGENT LOCATIONS (v2.1): every agent a BDO answers for - the ones in his
+     * branches, or his round when he holds no branch - served or not, with
+     * where he is, so the BDO can fill in every missing place from one list.
+     * Each agent also says what the bank's latest file shows for him this
+     * month. The office gets a count per BDO and can open any BDO's list.
+     */
+    case 'locations_get': {
+      $u = require_auth();
+      $mgr = is_manager($u);
+      if (!$mgr && !can($u, 'mybase', 'v')) fail('No access', 403);
+      $pdo = db();
+      $month = open_month();
+      $ex = perf_station_sql('a', $month);
+      $names = array();
+      foreach ($pdo->query("SELECT username, name FROM users WHERE role = 'bdo' AND active = 1 ORDER BY name")->fetchAll() as $r) $names[$r['username']] = $r['name'];
+      /* the bank's latest month on file */
+      $cm = $pdo->query('SELECT MAX(month) m FROM crdb_days')->fetch();
+      $crdbMonth = (string)($cm['m'] ?? '');
+      $bdo = $mgr ? trim((string)($_GET['bdo'] ?? '')) : $u['username'];
+      $out = array('manager' => $mgr, 'month' => $month, 'crdbMonth' => $crdbMonth, 'bdo' => $bdo,
+                   'bdoName' => $names[$bdo] ?? $bdo, 'summary' => array(), 'items' => array(), 'branches' => array(), 'byRound' => false);
+      if ($mgr && $bdo === '') {
+        /* one line per BDO: how many of his agents have a place */
+        $per = array();
+        foreach ($names as $w => $n) $per[$w] = array('bdo' => $w, 'name' => $n, 'branches' => array(), 'total' => 0, 'located' => 0);
+        foreach ($pdo->query('SELECT branch, bdo FROM bdo_branches ORDER BY branch')->fetchAll() as $r) {
+          if (isset($per[$r['bdo']])) $per[$r['bdo']]['branches'][] = $r['branch'];
+        }
+        $q = $pdo->query("SELECT bb.bdo, COUNT(*) n, SUM(TRIM(a.physical_location) <> '') located
+                          FROM agents a JOIN bdo_branches bb ON bb.branch = a.branch WHERE 1$ex GROUP BY bb.bdo");
+        foreach ($q->fetchAll() as $r) if (isset($per[$r['bdo']])) { $per[$r['bdo']]['total'] = (int)$r['n']; $per[$r['bdo']]['located'] = (int)$r['located']; }
+        /* an officer with no branch: his round this month */
+        $q = $pdo->prepare("SELECT b.bdo, COUNT(*) n, SUM(TRIM(a.physical_location) <> '') located
+                            FROM base b JOIN agents a ON a.id = b.agent_id WHERE b.month = ?$ex GROUP BY b.bdo");
+        $q->execute(array($month));
+        foreach ($q->fetchAll() as $r) if (isset($per[$r['bdo']]) && !$per[$r['bdo']]['branches']) {
+          $per[$r['bdo']]['total'] = (int)$r['n']; $per[$r['bdo']]['located'] = (int)$r['located'];
+        }
+        $nb = $pdo->query("SELECT COUNT(*) n, SUM(TRIM(a.physical_location) <> '') located FROM agents a
+                           WHERE NOT EXISTS (SELECT 1 FROM bdo_branches bb WHERE bb.branch = a.branch)$ex")->fetch();
+        $out['summary'] = array_values($per);
+        $out['noBranch'] = array('total' => (int)$nb['n'], 'located' => (int)$nb['located']);
+        respond($out);
+      }
+      if (!isset($names[$bdo])) fail('No such BDO', 404);
+      $bq = $pdo->prepare('SELECT branch FROM bdo_branches WHERE bdo = ? ORDER BY branch');
+      $bq->execute(array($bdo));
+      foreach ($bq->fetchAll() as $r) $out['branches'][] = (string)$r['branch'];
+      $sel = "SELECT a.id, a.acc, a.name, a.phone, a.branch, a.physical_location, a.loc_by, a.loc_at,
+                     (SELECT k.bdo FROM agent_month_kpi k WHERE k.month = ? AND k.agent_id = a.id AND k.kpi = 'served' LIMIT 1) served_by,
+                     EXISTS(SELECT 1 FROM crdb_served s WHERE s.month = ? AND s.acc = a.acc AND s.m_vol > 0) bank_served,
+                     EXISTS(SELECT 1 FROM crdb_unserved un WHERE un.month = ? AND un.acc = a.acc) bank_unserved
+              FROM agents a";
+      if ($out['branches']) {
+        $q = $pdo->prepare($sel . " JOIN bdo_branches bb ON bb.branch = a.branch AND bb.bdo = ? WHERE 1$ex ORDER BY a.branch, a.name");
+      } else {
+        $out['byRound'] = true;
+        $q = $pdo->prepare($sel . " JOIN base b ON b.agent_id = a.id AND b.month = ? AND b.bdo = ? WHERE 1$ex ORDER BY a.branch, a.name");
+      }
+      $q->execute($out['branches'] ? array($month, $crdbMonth, $crdbMonth, $bdo) : array($month, $crdbMonth, $crdbMonth, $month, $bdo));
+      foreach ($q->fetchAll() as $r) {
+        $out['items'][] = array('id' => (int)$r['id'], 'acc' => $r['acc'], 'name' => $r['name'], 'phone' => $r['phone'], 'branch' => $r['branch'],
+          'physical_location' => (string)$r['physical_location'], 'locBy' => (string)$r['loc_by'], 'locByName' => loc_by_name($r['loc_by']),
+          'locAt' => (string)$r['loc_at'], 'servedBy' => (string)$r['served_by'],
+          'servedByName' => $r['served_by'] ? ($names[$r['served_by']] ?? $r['served_by']) : '',
+          'bank' => (int)$r['bank_served'] ? 'served' : ((int)$r['bank_unserved'] ? 'unserved' : ''));
+      }
+      respond($out);
+    }
+
     /* every change ever made to one agent's location, newest first */
     case 'agent_location_history': {
       $u = require_auth();
@@ -6195,9 +6266,12 @@ try {
         foreach (array_keys($tills) as $p) $ti->execute(array($p, $u['username']));
         $pdo->commit();
       } catch (Exception $e) { $pdo->rollBack(); throw $e; }
-      audit($u['id'], 'crdb_upload', $day . ': ' . count($S) . ' served rows, ' . count($U) . ' unserved');
+      /* the bank's serves become the month's served marks (v2.1) */
+      list($credited, $notListed) = crdb_credit_served($month, $u['username']);
+      audit($u['id'], 'crdb_upload', $day . ': ' . count($S) . ' served rows, ' . count($U) . ' unserved, ' . $credited . ' credited');
       respond(array('ok' => true, 'day' => $day, 'month' => $month, 'latest' => $isLatest,
-                    'servedRows' => count($S), 'unserved' => count($U), 'yValue' => $yv, 'yVol' => $yvol));
+                    'servedRows' => count($S), 'unserved' => count($U), 'yValue' => $yv, 'yVol' => $yvol,
+                    'credited' => $credited, 'notListed' => $notListed, 'closed' => month_status($month) === 'CLOSED'));
     }
 
     case 'crdb_erase': {
@@ -6212,6 +6286,10 @@ try {
       /* day < the next month's 1st: a -31 bound is not a date in a 30-day month */
       $d = $pdo->prepare('DELETE FROM crdb_daily WHERE day >= ? AND day < ?');
       $d->execute(array($month . '-01', next_month($month) . '-01'));
+      /* and the served marks the files gave - a BDO's own ticks stay */
+      if (month_status($month) !== 'CLOSED') {
+        $pdo->prepare("DELETE FROM agent_month_kpi WHERE month = ? AND kpi = 'served' AND source = 'crdb'")->execute(array($month));
+      }
       audit($u['id'], 'crdb_erase', $month);
       respond(array('ok' => true));
     }
@@ -6316,10 +6394,14 @@ try {
 
       /* the agents the bank served this month, one row per agent */
       $tick = array();   /* acc => bdo who ticked him served this month */
-      $q = $pdo->prepare("SELECT a.acc, k.bdo FROM agent_month_kpi k JOIN agents a ON a.id = k.agent_id
-                          WHERE k.month = ? AND k.kpi = 'served' AND k.source = 'bdo'");
+      $credit = array(); /* acc => who holds the month's served mark, and how */
+      $q = $pdo->prepare("SELECT a.acc, k.bdo, k.source FROM agent_month_kpi k JOIN agents a ON a.id = k.agent_id
+                          WHERE k.month = ? AND k.kpi = 'served'");
       $q->execute(array($month));
-      foreach ($q->fetchAll() as $r) $tick[(string)$r['acc']] = (string)$r['bdo'];
+      foreach ($q->fetchAll() as $r) {
+        $credit[(string)$r['acc']] = array((string)$r['bdo'], (string)$r['source']);
+        if ($r['source'] === 'bdo') $tick[(string)$r['acc']] = (string)$r['bdo'];
+      }
       $yday = array();
       if ($last !== '') {
         $q = $pdo->prepare('SELECT acc, SUM(value) v FROM crdb_daily WHERE day = ? GROUP BY acc');
@@ -6346,7 +6428,9 @@ try {
         $out['served'][] = array('acc' => $acc, 'name' => $r['name'], 'mValue' => (int)$r['mv'], 'mVol' => (int)$r['mvol'],
           'outValue' => (int)$r['ov'], 'inValue' => (int)$r['iv'], 'yValue' => $yday[$acc] ?? 0, 'tills' => (string)$r['tills'],
           'id' => $r['agent_id'] !== null ? (int)$r['agent_id'] : 0, 'branch' => (string)$r['branch'], 'phone' => (string)$r['phone'],
-          'location' => (string)$r['loc'], 'bdo' => $owner, 'bdoName' => $owner !== '' ? ($names[$owner] ?? $owner) : '');
+          'location' => (string)$r['loc'], 'bdo' => $owner, 'bdoName' => $owner !== '' ? ($names[$owner] ?? $owner) : '',
+          'creditTo' => isset($credit[$acc]) ? ($names[$credit[$acc][0]] ?? $credit[$acc][0]) : '',
+          'creditBy' => isset($credit[$acc]) ? $credit[$acc][1] : '');
       }
       /* the agents the bank says nobody served this month */
       $q = $pdo->prepare("SELECT un.acc, un.name, a.id agent_id, a.branch, a.phone, a.physical_location loc,
