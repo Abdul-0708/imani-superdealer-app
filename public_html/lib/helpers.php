@@ -10,7 +10,7 @@ date_default_timezone_set('Africa/Dar_es_Salaam');
 /* Bumped with every release. The browser compares it against its own copy and
  * warns loudly if only SOME files were uploaded (the classic half-deploy that
  * makes buttons mysteriously stop working). */
-define('APP_VERSION', '2.4.0');
+define('APP_VERSION', '2.5.0');
 ini_set('display_errors', '0');
 
 function respond($data, $status = 200) {
@@ -96,6 +96,7 @@ function modules_meta() {
     array('key'=>'targets',    'label'=>'Monthly Targets'),
     array('key'=>'commission', 'label'=>'Commission & Months'),
     array('key'=>'reports',    'label'=>'Reports & Ranks'),
+    array('key'=>'crdb',       'label'=>'CRDB Daily (the bank file)'),
     array('key'=>'admin',      'label'=>'Admin & Permissions'),
   );
 }
@@ -432,6 +433,358 @@ function crdb_branch_day($day) {
  * per day - uploading the same day again replaces it. Returns how many BDOs
  * were told.
  */
+/*
+ * ================= THE BRANCH SCORECARD =================
+ *
+ * Every officer who holds a branch, with his round counted off the agent
+ * list, his ticks off this month's ledger, his float off the bank's file and
+ * his score by the office's own weights.
+ *
+ * It used to live inside the branch_scorecard endpoint. It is a function
+ * because a second caller needs exactly the same figures: the photograph
+ * taken at every CRDB upload, which the comparison report is drawn from
+ * (v2.5). One definition, so the picture on the wall and the picture it is
+ * compared against can never drift apart.
+ */
+function scorecard_build($u, $month) {
+
+  $names = array();
+  foreach (db()->query('SELECT username, name FROM users')->fetchAll() as $r) {
+    $names[$r['username']] = $r['name'] !== '' ? $r['name'] : $r['username'];
+  }
+  $own = branch_owner_map();
+
+  /* every officer who holds a branch is on the card, even with no agents yet */
+  $officers = array();
+  foreach (db()->query('SELECT bdo, branch FROM bdo_branches ORDER BY branch')->fetchAll() as $r) {
+    $b = $r['bdo'];
+    if (!isset($officers[$b])) {
+      $officers[$b] = array('bdo' => $b, 'name' => isset($names[$b]) ? $names[$b] : $b, 'branches' => array(),
+                            'agents' => 0, 'served' => 0, 'visited' => 0, 'apk' => 0,
+                            'floatFile' => 0,
+                            'accelTarget' => 0, 'accelDone' => 0,
+                            'woken' => 0, 'lost' => 0, 'activeNow' => 0, 'inactiveNow' => 0);
+    }
+    $officers[$b]['branches'][] = $r['branch'];
+  }
+  $blank = array('agents' => 0, 'served' => 0, 'visited' => 0, 'apk' => 0, 'floatFile' => 0,
+                 'accelTarget' => 0, 'accelDone' => 0, 'woken' => 0, 'lost' => 0, 'activeNow' => 0, 'inactiveNow' => 0);
+  $vacant = $blank; $vacantBranches = array();
+
+  /* this month's marks per agent: kpi => the officer (or partners) credited */
+  $marks = array();
+  $kq = db()->prepare('SELECT agent_id, kpi, bdo FROM agent_month_kpi WHERE month = ?');
+  $kq->execute(array($month));
+  foreach ($kq->fetchAll() as $r) $marks[(int)$r['agent_id']][$r['kpi']] = $r['bdo'];
+  /* a claim under an open flag does not count - his score leaves it out too */
+  $flagged = array();
+  $flq = db()->prepare('SELECT agent_id, kpi, bdo FROM flags WHERE month = ?');
+  $flq->execute(array($month));
+  foreach ($flq->fetchAll() as $r) $flagged[(int)$r['agent_id'] . '|' . $r['kpi'] . '|' . $r['bdo']] = true;
+
+  /* float per agent from the month's current performance file - the one
+   * file, so every total on the card adds up from the agent sheets */
+  $float = array();
+  $lu = latest_perf_upload($month);
+  /* v2.3: the bank's CRDB daily file is the float, month to date, agent by agent */
+  $crdbFloat = crdb_has_month($month);
+  $crdbAsOf = '';
+  if ($crdbFloat) {
+    $fq = db()->prepare('SELECT a.id, SUM(s.m_value) f, MAX(s.as_of) d FROM crdb_served s JOIN agents a ON a.acc = s.acc
+                         WHERE s.month = ? GROUP BY a.id');
+    $fq->execute(array($month));
+    foreach ($fq->fetchAll() as $r) { $float[(int)$r['id']] = (float)$r['f']; if ((string)$r['d'] > $crdbAsOf) $crdbAsOf = (string)$r['d']; }
+  } elseif ($lu) {
+    $fq = db()->prepare('SELECT agent_id, COALESCE(SUM(float_served),0) f FROM service_history WHERE upload_id = ? GROUP BY agent_id');
+    $fq->execute(array((int)$lu['id']));
+    foreach ($fq->fetchAll() as $r) $float[(int)$r['agent_id']] = (float)$r['f'];
+  }
+  /* ACTIVENESS THE BANK'S WAY (v1.94): the same file's previous-month and
+   * this-month columns, agent by agent. Woken = not active then, active
+   * now; lost = active then, not active now (blank counts as not active).
+   * Net is then exactly "active now minus active then", the bank's figure.
+   * A file uploaded before v34 kept no previous column - then the older
+   * reading below is used until it is uploaded again. */
+  $actF = array(); $actFromFile = false;
+  if ($lu) {
+    try {
+      $aq2 = db()->prepare('SELECT agent_id, act_prev, act_cur FROM service_history WHERE upload_id = ? ORDER BY id');
+      $aq2->execute(array((int)$lu['id']));
+      foreach ($aq2->fetchAll() as $r) {
+        $actF[(int)$r['agent_id']] = array((string)$r['act_prev'], (string)$r['act_cur']);
+        if ($r['act_prev'] !== '' || $r['act_cur'] !== '') $actFromFile = true;
+      }
+    } catch (Exception $e) { /* v34 not applied yet */ }
+  }
+
+  $accel = accel_map($month, null);
+
+
+  $who = function ($k) use ($names) {
+    if ($k === 'partners') return 'PARTNER';
+    if ($k === 'unassigned') return 'FILE (no BDO)';
+    return isset($names[$k]) ? $names[$k] : $k;
+  };
+
+  $rows = array();
+  $aq = db()->query('SELECT a.id, a.acc, a.name, a.phone, TRIM(a.branch) branch, a.physical_location, a.station,
+                            a.act_current, a.act_prev, a.act_base, a.act_base_month
+                     FROM agents a WHERE 1' . perf_station_sql('a', $month) . '
+                     ORDER BY TRIM(a.branch), a.name');
+  foreach ($aq->fetchAll() as $a) {
+    $id = (int)$a['id'];
+    $bk = strtolower(trim((string)$a['branch']));
+    $owner = ($bk !== '' && isset($own[$bk])) ? $own[$bk] : '';
+    if ($owner !== '' && !isset($officers[$owner])) $owner = '';
+    if ($owner === '' && $bk !== '') $vacantBranches[$bk] = $a['branch'];
+
+    $m = array(); $mFlag = array();
+    foreach ((isset($marks[$id]) ? $marks[$id] : array()) as $kk => $by) {
+      if (isset($flagged[$id . '|' . $kk . '|' . $by])) $mFlag[$kk] = $by; else $m[$kk] = $by;
+    }
+    if ($actFromFile) {
+      /* the file's own two columns; an agent the file does not list moved nowhere */
+      $start = isset($actF[$id]) ? $actF[$id][0] : '';
+      $now = isset($actF[$id]) ? $actF[$id][1] : '';
+      $change = !isset($actF[$id]) ? ''
+              : (($start !== 'ACTIVE' && $now === 'ACTIVE') ? 'WOKEN'
+              : (($start === 'ACTIVE' && $now !== 'ACTIVE') ? 'LOST' : ''));
+    } else {
+      $start = ((string)$a['act_base_month'] === $month && (string)$a['act_base'] !== '')
+        ? strtoupper((string)$a['act_base']) : strtoupper((string)$a['act_prev']);
+      $now = strtoupper((string)$a['act_current']);
+      $change = isset($m['active']) ? 'WOKEN'
+              : (($start === 'ACTIVE' && $now === 'INACTIVE') ? 'LOST' : '');
+    }
+    $x = isset($accel[$id]) ? $accel[$id] : null;
+    $f = isset($float[$id]) ? $float[$id] : 0;
+
+    if ($owner !== '') $g = &$officers[$owner]; else $g = &$vacant;
+    $g['agents']++;
+    if (isset($m['served'])) $g['served']++;
+    if (isset($m['visit'])) $g['visited']++;
+    if (isset($m['apk'])) $g['apk']++;
+    $g['floatFile'] += $f;
+    if ($x) { $g['accelTarget']++; if ($x['done']) $g['accelDone']++; }
+    if ($change === 'WOKEN') $g['woken']++;
+    if ($change === 'LOST') $g['lost']++;
+    if ($now === 'ACTIVE') $g['activeNow']++;
+    if ($now === 'INACTIVE') $g['inactiveNow']++;
+    unset($g);
+
+    $rows[] = array('o' => $owner, 'acc' => $a['acc'], 'name' => $a['name'], 'phone' => (string)$a['phone'],
+                    'branch' => (string)$a['branch'], 'loc' => (string)$a['physical_location'],
+                    'srv' => isset($m['served']) ? $who($m['served']) : '',
+                    /* claimed but under an open flag - shown, not counted */
+                    'srvFlag' => isset($mFlag['served']) ? $who($mFlag['served']) : '',
+                    'vis' => isset($m['visit']) ? 1 : 0, 'apk' => isset($m['apk']) ? 1 : 0,
+                    'flt' => $f, 'a0' => $start, 'a1' => $now, 'chg' => $change,
+                    'wt' => $x ? $x['target'] : null, 'wx' => $x ? $x['txn'] : null,
+                    'wl' => $x ? $x['left'] : null);
+  }
+
+  /* EACH OFFICER'S WEIGHTED SCORE, BY THE OFFICE'S WEIGHTS.
+   *
+   * His own targets (counted off his branch list by the base file), but
+   * every KPI weighed as the office monthly targets weigh it - the same
+   * percentages the office itself is scored by, so one BDO's 80% and the
+   * office's 80% mean the same mix. A KPI the office gives no weight does
+   * not count; base growth is not an office KPI, so it is not in here. */
+  $ow = office_weights($month, station_scope($u));
+  $tq = db()->prepare('SELECT * FROM bdo_targets WHERE month = ?');
+  $tq->execute(array($month));
+  $tgts = array();
+  foreach ($tq->fetchAll() as $r) $tgts[$r['bdo']] = $r;
+  $out = array();
+  $tot = $blank; $scoreSum = 0; $scoreN = 0;
+  foreach ($officers as $o) {
+    $o['float'] = $o['floatFile'];
+    foreach ($blank as $k => $z) $tot[$k] += $o[$k];
+    $o['score'] = null;
+    if (isset($tgts[$o['bdo']])) {
+      $sa = bdo_scored_actuals($month, $o['bdo']);
+      $tw = $tgts[$o['bdo']];
+      foreach (kpi_defs() as $col => $ak) $tw[$col . '_w'] = isset($ow['weights'][$col]) ? $ow['weights'][$col] : 0;
+      $sc = user_specialty($o['bdo']) === 'activeness'
+        ? bdo_score_specialist($sa, $tw) : bdo_score($sa, $tw);
+      $o['score'] = $sc['score'];
+      $o['scoreKpis'] = $sc['kpis'];
+      if ($sc['score'] !== null) { $scoreSum += $sc['score']; $scoreN++; }
+    }
+    $out[] = $o;
+  }
+  $tot['float'] = $tot['floatFile'];
+  /* the office line carries the average of the officers' scores */
+  $tot['score'] = $scoreN ? (int)round($scoreSum / $scoreN) : null;
+  $vacant['float'] = $vacant['floatFile'];
+  $vacant['branches'] = array_values($vacantBranches);
+  /* a league table: the best weighted score at the top, then the
+   * best-covered branches - an officer with no weights set goes last */
+  usort($out, function ($x, $y) {
+    $sx = $x['score'] === null ? -1 : $x['score'];
+    $sy = $y['score'] === null ? -1 : $y['score'];
+    if ($sx !== $sy) return $sy > $sx ? 1 : -1;
+    $px = $x['agents'] ? $x['served'] / $x['agents'] : 0;
+    $py = $y['agents'] ? $y['served'] / $y['agents'] : 0;
+    if ($px !== $py) return $py > $px ? 1 : -1;
+    return strcmp($x['name'], $y['name']);
+  });
+
+  return array('month' => $month, 'monthName' => date('F Y', strtotime($month . '-01')),
+               'generated' => date('j M Y, H:i'), 'monthStatus' => month_status($month),
+               'officers' => $out, 'totals' => $tot, 'vacant' => $vacant, 'rows' => $rows,
+               /* the weights every score on the card was made with */
+               'weights' => $ow['weights'], 'weightsFrom' => $ow['from'],
+               /* which file the float column was read from */
+               'actFromFile' => $actFromFile,
+               'floatCrdb' => $crdbFloat ? ($crdbAsOf !== '' ? date('j M Y', strtotime($crdbAsOf)) : '-') : '',
+               'floatFrom' => $lu ? array('label' => (string)$lu['label'],
+                                          'at' => date('j M Y', strtotime($lu['at'])),
+                                          'final' => !empty($lu['final'])) : null);
+}
+
+/*
+ * THE PHOTOGRAPH, AND THE PAIR TO COMPARE.
+ *
+ * scorecard_snap_write stores the card as it stands right now under the
+ * report day of the file just uploaded - one row per officer, plus the office
+ * total as bdo = ''. The same day uploaded again overwrites that day, exactly
+ * as the rest of the CRDB tables behave.
+ *
+ * It must never be able to break an upload: these figures are a by-product of
+ * the file, not the file itself, so a failure here is swallowed and the
+ * upload stands.
+ */
+function scorecard_snap_write($u, $day) {
+  $month = substr((string)$day, 0, 7);
+  try {
+    $card = scorecard_build($u, $month);
+    $rows = $card['officers'];
+    $tot = $card['totals'];
+    $tot['bdo'] = ''; $tot['name'] = 'OFFICE'; $tot['branches'] = array();
+    $rows[] = $tot;
+    $pdo = db();
+    $pdo->prepare('DELETE FROM crdb_snap WHERE day = ?')->execute(array($day));
+    $ins = $pdo->prepare('INSERT INTO crdb_snap
+      (day, bdo, month, name, branches, agents, served, visited, apk, flt,
+       accel_target, accel_done, woken, lost, active_now, inactive_now, score)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    foreach ($rows as $o) {
+      $ins->execute(array($day, (string)$o['bdo'], $month, (string)$o['name'],
+        mb_substr(implode(', ', isset($o['branches']) ? $o['branches'] : array()), 0, 255),
+        (int)$o['agents'], (int)$o['served'], (int)$o['visited'], (int)$o['apk'],
+        (int)round((float)$o['float']),
+        (int)$o['accelTarget'], (int)$o['accelDone'], (int)$o['woken'], (int)$o['lost'],
+        (int)$o['activeNow'], (int)$o['inactiveNow'],
+        $o['score'] === null ? null : (int)$o['score']));
+    }
+    return count($rows);
+  } catch (Exception $e) {
+    return 0;
+  }
+}
+
+/* The two newest photographs of a month, newest first. The month before may
+ * supply the older one, so the comparison still works on the 1st - never the
+ * other way round. */
+function scorecard_snap_pair($month) {
+  $out = array();
+  try {
+    $days = array();
+    $q = db()->prepare('SELECT DISTINCT day FROM crdb_snap WHERE month = ? ORDER BY day DESC LIMIT 2');
+    $q->execute(array($month));
+    foreach ($q->fetchAll() as $r) $days[] = (string)$r['day'];
+    if (count($days) < 2) {
+      $p = db()->prepare('SELECT DISTINCT day FROM crdb_snap WHERE month < ? ORDER BY day DESC LIMIT 1');
+      $p->execute(array($month));
+      foreach ($p->fetchAll() as $r) $days[] = (string)$r['day'];
+    }
+    foreach ($days as $d) {
+      $q = db()->prepare('SELECT * FROM crdb_snap WHERE day = ? ORDER BY bdo');
+      $q->execute(array($d));
+      $rows = array(); $office = null;
+      foreach ($q->fetchAll() as $r) {
+        $one = array('bdo' => (string)$r['bdo'], 'name' => (string)$r['name'],
+          'branches' => trim((string)$r['branches']) === '' ? array() : explode(', ', (string)$r['branches']),
+          'agents' => (int)$r['agents'], 'served' => (int)$r['served'], 'visited' => (int)$r['visited'],
+          'apk' => (int)$r['apk'], 'float' => (int)$r['flt'],
+          'accelTarget' => (int)$r['accel_target'], 'accelDone' => (int)$r['accel_done'],
+          'woken' => (int)$r['woken'], 'lost' => (int)$r['lost'],
+          'activeNow' => (int)$r['active_now'], 'inactiveNow' => (int)$r['inactive_now'],
+          'score' => $r['score'] === null ? null : (int)$r['score']);
+        if ($one['bdo'] === '') $office = $one; else $rows[] = $one;
+      }
+      $out[] = array('day' => $d, 'dayText' => date('j M Y', strtotime($d)),
+                     'officers' => $rows, 'totals' => $office);
+    }
+  } catch (Exception $e) {
+    /* the table is not there yet on a half-applied upgrade */
+  }
+  return $out;
+}
+
+/* ===================== THE DAY, IN SWAHILI =====================
+ * The field reads these messages on a phone, in Swahili. An English date in
+ * the first line of an otherwise Swahili message reads like a machine. */
+function sw_day_label($day) {
+  $ts = strtotime((string)$day);
+  if (!$ts) return (string)$day;
+  $dows = array('Sun' => 'Jumapili', 'Mon' => 'Jumatatu', 'Tue' => 'Jumanne', 'Wed' => 'Jumatano',
+                'Thu' => 'Alhamisi', 'Fri' => 'Ijumaa', 'Sat' => 'Jumamosi');
+  $mons = array('Jan' => 'Januari', 'Feb' => 'Februari', 'Mar' => 'Machi', 'Apr' => 'Aprili',
+                'May' => 'Mei', 'Jun' => 'Juni', 'Jul' => 'Julai', 'Aug' => 'Agosti',
+                'Sep' => 'Septemba', 'Oct' => 'Oktoba', 'Nov' => 'Novemba', 'Dec' => 'Desemba');
+  $d = date('D', $ts); $m = date('M', $ts);
+  return (isset($dows[$d]) ? $dows[$d] : $d) . ' ' . date('j', $ts) . ' ' .
+         (isset($mons[$m]) ? $mons[$m] : $m) . ' ' . date('Y', $ts);
+}
+
+function tzs($n) { return 'TZS ' . number_format((float)$n); }
+
+/*
+ * EVERY TILL OF A MONTH, THE WAY THE CRDB SCREEN COUNTS IT (v2.5).
+ *
+ * Month-to-date value, volume and agents from the cumulative sheet; the
+ * newest day's own figures; the last day the till moved at all and how many
+ * days of the month it worked. A till the office has registered but the file
+ * never mentions still comes back, with zeros - a till that has gone quiet is
+ * the most important row on the page. $names maps a BDO username to his real
+ * name; $last is the newest report day of the month ('' when there is none).
+ */
+function crdb_tills_month($month, $last, $names = array()) {
+  $pdo = db();
+  $from = $month . '-01'; $to = next_month($month) . '-01';
+  $T = array();
+  foreach ($pdo->query('SELECT pos, label, bdo, location FROM crdb_tills ORDER BY pos')->fetchAll() as $r) {
+    $T[$r['pos']] = array('pos' => $r['pos'], 'label' => $r['label'], 'bdo' => $r['bdo'], 'bdoName' => $names[$r['bdo']] ?? $r['bdo'],
+      'location' => $r['location'], 'mValue' => 0, 'mVol' => 0, 'agents' => 0, 'outValue' => 0, 'inValue' => 0,
+      'yValue' => 0, 'yVol' => 0, 'yAgents' => 0, 'lastDay' => '', 'activeDays' => 0);
+  }
+  $q = $pdo->prepare('SELECT pos, SUM(m_value) mv, SUM(m_vol) mvol, COUNT(DISTINCT acc) n, SUM(out_value) ov, SUM(in_value) iv
+                      FROM crdb_served WHERE month = ? GROUP BY pos');
+  $q->execute(array($month));
+  foreach ($q->fetchAll() as $r) {
+    if (!isset($T[$r['pos']])) $T[$r['pos']] = array('pos' => $r['pos'], 'label' => '', 'bdo' => '', 'bdoName' => '', 'location' => '',
+      'yValue' => 0, 'yVol' => 0, 'yAgents' => 0, 'lastDay' => '', 'activeDays' => 0);
+    $T[$r['pos']]['mValue'] = (int)$r['mv']; $T[$r['pos']]['mVol'] = (int)$r['mvol']; $T[$r['pos']]['agents'] = (int)$r['n'];
+    $T[$r['pos']]['outValue'] = (int)$r['ov']; $T[$r['pos']]['inValue'] = (int)$r['iv'];
+  }
+  if ((string)$last !== '') {
+    $q = $pdo->prepare('SELECT pos, SUM(value) v, SUM(vol) n, COUNT(DISTINCT acc) a FROM crdb_daily WHERE day = ? GROUP BY pos');
+    $q->execute(array($last));
+    foreach ($q->fetchAll() as $r) if (isset($T[$r['pos']])) {
+      $T[$r['pos']]['yValue'] = (int)$r['v']; $T[$r['pos']]['yVol'] = (int)$r['n']; $T[$r['pos']]['yAgents'] = (int)$r['a'];
+    }
+  }
+  $q = $pdo->prepare('SELECT pos, MAX(day) d, COUNT(DISTINCT CASE WHEN day >= ? AND day < ? THEN day END) n FROM crdb_daily GROUP BY pos');
+  $q->execute(array($from, $to));
+  foreach ($q->fetchAll() as $r) if (isset($T[$r['pos']])) { $T[$r['pos']]['lastDay'] = (string)$r['d']; $T[$r['pos']]['activeDays'] = (int)$r['n']; }
+  foreach ($T as $p => $x) {
+    foreach (array('mValue', 'mVol', 'agents', 'outValue', 'inValue') as $k) if (!isset($T[$p][$k])) $T[$p][$k] = 0;
+  }
+  return $T;
+}
+
 function crdb_notify_bdos($day) {
   $per = array();
   foreach (crdb_branch_day($day) as $br) {
@@ -439,33 +792,88 @@ function crdb_notify_bdos($day) {
     $per[$br['bdo']][] = $br;
   }
   if (!$per) return 0;
-  $label = date('D j M', strtotime($day));
-  $tag = 'YESTERDAY ' . $label . ' (CRDB): ';
+  $tag = 'RIPOTI YA JANA - ' . sw_day_label($day) . ' (CRDB)';
   $del = db()->prepare("DELETE FROM messages WHERE from_user = 'system' AND kind = 'crdb' AND to_user = ? AND body LIKE ?");
   $ins = db()->prepare("INSERT INTO messages (from_user, to_user, kind, body) VALUES ('system', ?, 'crdb', ?)");
-  $money = function ($n) { return 'TZS ' . number_format((float)$n); };
   $told = 0;
   foreach ($per as $bdo => $rows) {
     $yA = 0; $yV = 0; $yN = 0; $base = 0; $mA = 0; $mV = 0; $new = array();
     foreach ($rows as $r) {
-      $yA += $r['yAgents']; $yV += $r['yValue']; $yN += $r['yVol']; $base += $r['base']; $mA += $r['mAgents']; $mV += $r['mValue'];
-      foreach ($r['newAgents'] as $x) $new[] = $x['name'];
+      $yA += $r['yAgents']; $yV += $r['yValue']; $yN += $r['yVol'];
+      $base += $r['base']; $mA += $r['mAgents']; $mV += $r['mValue'];
+      foreach ($r['newAgents'] as $x) $new[] = $x;
     }
-    $body = $tag . ($yA
-      ? 'your branches served ' . $yA . ' agent' . ($yA === 1 ? '' : 's') . ', ' . $money($yV) . ' in ' . $yN . ' txns. '
-      : 'nobody in your branches was served. ');
-    $body .= count($new)
-      ? 'NEW this month: ' . count($new) . ' (' . implode(', ', array_slice($new, 0, 3)) . (count($new) > 3 ? ', +' . (count($new) - 3) . ' more' : '') . '). '
-      : 'No new agent served. ';
-    $body .= 'Month so far: ' . $mA . ' of your ' . $base . ' agents served' . ($base ? ' (' . round($mA / $base * 100) . '%)' : '') .
-             ', ' . $money($mV) . '; ' . max(0, $base - $mA) . ' still not served.';
-    if (count($rows) > 1) {
-      $bits = array();
-      foreach ($rows as $r) $bits[] = $r['branch'] . ' ' . $r['yAgents'] . '/' . $money($r['yValue']);
-      $body .= ' By branch: ' . implode(', ', $bits) . '.';
+    $L = array($tag, '');
+    $L[] = $yA
+      ? '• Mawakala waliohudumiwa jana: ' . $yA . ' - ' . tzs($yV) . ' (miamala ' . $yN . ')'
+      : '• Jana hakuna wakala aliyehudumiwa katika matawi yako.';
+    if ($yA && count($rows) > 1) {
+      foreach ($rows as $r) {
+        if (!$r['yAgents']) continue;
+        $L[] = '   - ' . $r['branch'] . ': ' . $r['yAgents'] . ' - ' . tzs($r['yValue']);
+      }
     }
+    if (count($new)) {
+      /* his whole round in one list, the biggest serve first - the day is
+       * ordered by value inside each branch, not across them */
+      usort($new, function ($a, $b) { return (int)$b['value'] <=> (int)$a['value']; });
+      $L[] = '• Mawakala wapya mwezi huu: ' . count($new);
+      foreach (array_slice($new, 0, 8) as $x) $L[] = '   - ' . $x['name'] . ' - ' . tzs($x['value']);
+      if (count($new) > 8) $L[] = '   - na wengine ' . (count($new) - 8);
+    } else {
+      $L[] = '• Mawakala wapya mwezi huu: hakuna';
+    }
+    $L[] = '• Mwezi hadi sasa: ' . $mA . ' kati ya ' . $base .
+           ($base ? ' (' . round($mA / $base * 100) . '%)' : '') . ' - ' . tzs($mV);
+    $L[] = '• Bado hawajahudumiwa: ' . max(0, $base - $mA);
     $del->execute(array($bdo, $tag . '%'));
-    $ins->execute(array($bdo, mb_substr($body, 0, 500)));
+    $ins->execute(array($bdo, mb_substr(implode("\n", $L), 0, 3000)));
+    $told++;
+  }
+  return $told;
+}
+
+/*
+ * THE NEW AGENT IS EVERYBODY'S NEWS (v2.5).
+ *
+ * An agent the bank's file shows transacting for the FIRST time this month is
+ * the one thing in the daily file that is unambiguously new work, so it goes
+ * to EVERY officer, not only to the man whose branch it was: a BDO who sees
+ * three branches next to his waking up knows what is possible on his own
+ * streets, and the man who did it is named.
+ *
+ * Nothing is sent on a day with no new agent - a daily "nobody" message is
+ * how people learn to ignore their inbox. His own round's figures are in the
+ * message above this one, which he gets either way.
+ */
+function crdb_new_agents_broadcast($day) {
+  $groups = array(); $total = 0; $value = 0;
+  foreach (crdb_branch_day($day) as $r) {
+    if (!count($r['newAgents'])) continue;
+    $groups[] = $r;
+    $total += count($r['newAgents']);
+    foreach ($r['newAgents'] as $x) $value += (int)$x['value'];
+  }
+  if (!$total) return 0;
+  $tag = 'WAKALA WAPYA WALIOHUDUMIWA - ' . sw_day_label($day) . ' (CRDB)';
+  $L = array($tag, '', 'Hawa hawakuwa wamehudumiwa mwezi huu. Jana wamehudumiwa kwa mara ya kwanza:', '');
+  foreach (array_slice($groups, 0, 15) as $r) {
+    $who = $r['bdoName'] !== '' ? $r['bdoName'] : ($r['bdo'] !== '' ? $r['bdo'] : 'hana BDO');
+    $br = $r['branch'] !== '' ? $r['branch'] : 'Tawi haijulikani';
+    $L[] = '• ' . $br . ' (' . $who . '): ' . count($r['newAgents']);
+    foreach (array_slice($r['newAgents'], 0, 5) as $x) $L[] = '   - ' . $x['name'] . ' - ' . tzs($x['value']);
+    if (count($r['newAgents']) > 5) $L[] = '   - na wengine ' . (count($r['newAgents']) - 5);
+  }
+  if (count($groups) > 15) $L[] = '• na matawi mengine ' . (count($groups) - 15);
+  $L[] = '';
+  $L[] = 'Jumla: ' . $total . ' mawakala wapya, ' . tzs($value) . '.';
+  $body = mb_substr(implode("\n", $L), 0, 4000);
+  $del = db()->prepare("DELETE FROM messages WHERE from_user = 'system' AND kind = 'crdb' AND to_user = ? AND body LIKE ?");
+  $ins = db()->prepare("INSERT INTO messages (from_user, to_user, kind, body) VALUES ('system', ?, 'crdb', ?)");
+  $told = 0;
+  foreach (db()->query("SELECT username FROM users WHERE role = 'bdo' AND active = 1")->fetchAll() as $r) {
+    $del->execute(array($r['username'], $tag . '%'));
+    $ins->execute(array($r['username'], $body));
     $told++;
   }
   return $told;

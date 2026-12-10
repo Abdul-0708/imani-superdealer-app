@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.4.0';
+  var APP_VERSION = '2.5.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -704,7 +704,49 @@
       'Hali ya KPI papo hapo - KPI iliyokwisha fanywa inaonyesha aliyeifanya, hivyo hakuna anayerudia. Fanyia kazi zile ambazo hazijakamilika.',
     'Master list with live KPI status.': 'Orodha kuu na hali ya KPI papo hapo.',
     'Your OM has not set your targets for': 'OM wako bado hajaweka malengo yako ya',
-    'yet - your weighted score will appear here.': 'bado - alama yako ya uzito itaonekana hapa.'
+    'yet - your weighted score will appear here.': 'bado - alama yako ya uzito itaonekana hapa.',
+    /* the Downloads window (v2.5) - the entries an officer can actually reach.
+     * The management-only reports stay in English, as the CRDB and Locations
+     * screens do: the people who read them work in English all day. */
+    'Downloads': 'Pakua',
+    'Files': 'Faili',
+    'Reports to send': 'Ripoti za kutuma',
+    'Agents and lists': 'Mawakala na orodha',
+    'Officers and months': 'Maofisa na miezi',
+    'Lists and files': 'Orodha na faili',
+    'Every file this app can produce, in one place. Pick the month, the officer or the day here - nothing depends on which screen you opened first.':
+      'Kila faili ambalo mfumo huu unaweza kutoa, mahali pamoja. Chagua mwezi, ofisa au siku hapa - hakuna kinachotegemea ukurasa uliofungua kwanza.',
+    'Everything below that needs a month uses this one.': 'Kila kitu hapa chini kinachohitaji mwezi kinatumia huu.',
+    'You have no downloads.': 'Hakuna faili la kupakua kwako.',
+    'Unserved agents of a month': 'Mawakala wasiohudumiwa wa mwezi',
+    'Every agent the bank shows transacting whom nobody served, with his branch and location.':
+      'Kila wakala ambaye benki inaonyesha anafanya miamala lakini hakuhudumiwa, na tawi lake na eneo lake.',
+    'The bank\'s daily file, month to date': 'Faili la kila siku la benki, mwezi hadi sasa',
+    'Day by day, till by till, officer by officer, and both agent lists - the CRDB screen as a workbook.':
+      'Siku kwa siku, till kwa till, ofisa kwa ofisa, na orodha zote mbili za mawakala - ukurasa wa CRDB kama faili la Excel.',
+    'Acceleration ticks - today': 'Alama za acceleration - leo',
+    'Acceleration ticks - this month': 'Alama za acceleration - mwezi huu',
+    'Who ticked an agent into his withdraw target today, and whether the file has confirmed it.':
+      'Nani aliweka alama kwa wakala aliyefikia lengo lake la withdraw leo, na kama faili limethibitisha.',
+    'The same list for the whole month, per officer.': 'Orodha hiyo hiyo kwa mwezi wote, kwa kila ofisa.',
+    'Follow-up list of one officer': 'Orodha ya ufuatiliaji ya ofisa mmoja',
+    'What he lost, what he has not visited and what is still short of its withdraw target.':
+      'Aliowapoteza, ambao hajawatembelea, na ambao hawajafikia lengo la withdraw.',
+    'Agents with a physical location': 'Mawakala walio na eneo halisi',
+    'Only the agents somebody has actually found and written down, with who entered it and when.':
+      'Mawakala ambao mtu amewafikia na kuandika eneo lao, na nani aliandika na lini.',
+    'Till performance': 'Utendaji wa till',
+    'Every till in the bank\'s file: who holds it, where it sits, what it has served this month - and the ones that have gone quiet, in red.':
+      'Kila till katika faili la benki: nani anaishika, iko wapi, imehudumia kiasi gani mwezi huu - na zilizokaa kimya, kwa rangi nyekundu.',
+    'Show it here first': 'Ionyeshe hapa kwanza',
+    'Officer': 'Ofisa',
+    'Day': 'Siku',
+    'Sweep': 'Sweep',
+    'Pick an officer first': 'Chagua ofisa kwanza',
+    'Pick a sweep first': 'Chagua sweep kwanza',
+    'No till in the bank file for this month yet': 'Hakuna till katika faili la benki kwa mwezi huu bado',
+    'The PDF library has not arrived yet - take the PNG, or try again in a moment':
+      'Programu ya PDF haijafika bado - chukua PNG, au jaribu tena baada ya muda mfupi'
   };
   function t(s) { return LANG === 'sw' && SW[s] ? SW[s] : s; }
   function toggleLang() {
@@ -931,6 +973,8 @@
     { key: 'performance', label: 'Performance', icon: 'percent' },
     { key: 'reports',     label: 'Reports',     icon: 'upload' },
     { key: 'bdos',        label: 'Team',        icon: 'users' },
+    /* every file the app can produce, and the only place it produces one (v2.5) */
+    { key: 'downloads',   label: 'Downloads',   icon: 'download' },
     { key: 'settings',    label: 'Settings',    icon: 'lock' }
   ];
   /*
@@ -1213,7 +1257,9 @@
       if (m.key === 'dashboard' && (can('dashboard', 'v') || can('mybase', 'v'))) out.push(m);
       if (m.key === 'race' && (isManager() || can('mybase', 'v'))) out.push(m);
       if (m.key === 'unserved' && (isManager() || can('mybase', 'v'))) out.push(m);
-      if (m.key === 'crdb' && (isManager() || can('mybase', 'v'))) out.push(m);
+      /* the bank's file: office roles always, anybody else by the tick (v2.5) */
+      if (m.key === 'crdb' && (isManager() || can('crdb', 'v') || can('mybase', 'v'))) out.push(m);
+      if (m.key === 'downloads' && dlTabs().length) out.push(m);
       if (m.key === 'locations' && (isManager() || can('mybase', 'v'))) out.push(m);
       /* the officer window - the team leader above all, since approving route
        * plans and float shortages is his job */
@@ -1270,6 +1316,7 @@
    * letters - a truncated label teaches nobody anything. */
   var BOTNAV_SHORT = {
     mybase: 'My Base', daily: 'Report', agents: 'Agents', dashboard: 'Home', race: 'Txn Acc', unserved: 'Unserved', crdb: 'CRDB', locations: 'Locations',
+    downloads: 'Files',
     bdos: 'BDOs', inbox: 'Messages', upload: 'Upload',
     targets: 'Targets', commission: 'Commission', data: 'Settings'
   };
@@ -1412,6 +1459,7 @@
     else if (key === 'race') viewRace(v);
     else if (key === 'unserved') viewUnserved(v);
     else if (key === 'crdb') viewCrdb(v);
+    else if (key === 'downloads') viewDownloads(v);
     else if (key === 'locations') viewLocations(v);
     else if (key === 'fuel') viewFuel(v);
     else if (key === 'mybase') viewMyBase(v);
@@ -2193,8 +2241,7 @@
         '<button class="ghost mini" data-action="liveWinMorning" title="06:00-12:00">' + t('Morning') + '</button>' +
         '<button class="ghost mini" data-action="liveWinAfternoon" title="12:00-17:00">' + t('Afternoon') + '</button>' +
         '<button class="ghost mini" data-action="liveWinEvening" title="17:00-23:59">' + t('Evening') + '</button>' +
-        '<button class="ghost" data-action="liveLoad">' + svg('rotate') + ' ' + t('Refresh') + '</button>' +
-        '<button class="btn" data-action="liveDownload">' + svg('download') + ' ' + t('Download window') + '</button></div>' +
+        '<button class="ghost" data-action="liveLoad">' + svg('rotate') + ' ' + t('Refresh') + '</button></div>' +
         '<p class="note">' + t('Every KPI your BDOs ticked inside the chosen time window (EAT).') + '</p>' +
         '<div id="liveBox"></div></div>' +
         (cb ? combinedSection(cb) : '');
@@ -2521,7 +2568,6 @@
       d.manager ? t('This month\'s list is empty.') : t('No unserved agents in your branches for this month.')) + '</td></tr>';
     return '<div class="panel">' +
       '<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">' + chips + '<div class="spacer"></div>' +
-      '<button class="ghost mini" data-action="unservedExcel">' + svg('download') + ' Excel</button>' +
       (d.manager ? '<button class="ghost mini" data-action="unservedErase" data-v="' + esc(d.month) + '">' + t('Remove this month') + '</button>' : '') + '</div>' +
       '<h2>' + svg('alert') + t('Unserved in') + ' ' + esc(monthText(d.month)) + ' (' + fmt(items.length) + ')</h2>' +
       '<p class="note">' + fmt(servedNow) + ' ' + t('of') + ' ' + fmt(items.length) + ' ' + t('served so far this month.') +
@@ -2689,6 +2735,432 @@
       crdbLoad(d.month, function () { crdbZip(); });
     }).catch(function (e) { if (box) box.innerHTML = '<span class="err">' + esc(e.message) + '</span>'; });
   }
+  /*
+   * ===================== THE DOWNLOADS WINDOW =====================
+   *
+   * Every file this app can produce, in one place - and the only place it
+   * produces one.
+   *
+   * There were twenty-seven download buttons scattered across eleven screens:
+   * two on the agent list, three in the officer window, three more behind the
+   * monthly weights, one hidden at the bottom of a drill-down nobody opens.
+   * Nobody could answer "what can I get out of this system?" without touring
+   * the whole app, and the OM who needed last month's agent workbook had to
+   * remember which screen was hiding it. Worse, half of them only worked if
+   * the screen behind them happened to be loaded on the right month.
+   *
+   * So the exports moved here, and every other screen kept only the table you
+   * are looking at. Each entry fetches exactly what it needs for the month,
+   * officer or day you pick in this window - nothing depends on where you
+   * have been first. The builders themselves were not rewritten: the same
+   * code makes the same workbook it always did, so a file that came out of
+   * this app last month comes out identical today.
+   */
+  var DL_TAB_LABELS = { pics: 'Reports to send', lists: 'Agents and lists', team: 'Officers and months' };
+  function dlMonth() { return state._dlMonth || state.openMonth || curMonth(); }
+  /* require_officer_view() in lib/helpers.php, mirrored: the team leader reads
+   * the officers without being a manager */
+  function dlOfficerView() { return isManager() || (!isFieldUser() && can('reports', 'v')); }
+  /* The till report prints every till in the office, whose it is and what it
+   * served - the whole team on one sheet. The CRDB screen shows an officer
+   * HIS tills; this is not his to take away, so it stays with the office. */
+  function dlTillOk() { return isManager() || (can('crdb', 'v') && !isFieldUser()); }
+  /*
+   * WHO MAY TAKE WHAT. Each entry carries the same test its old screen
+   * carried, so moving the button changed nobody's rights: an officer still
+   * gets the handful that were his (his follow-up, the unserved list, the
+   * race, the bank's file) and management still gets the rest. A tab with no
+   * entry for this user is not drawn, and a user with no entry at all never
+   * sees the window.
+   */
+  var DL_ITEMS = [
+    /* ---------------- agents and lists ---------------- */
+    { k: 'agents_all', g: 'lists', needs: [], fmt: 'Excel',
+      label: 'Every agent, one sheet per BDO',
+      note: 'The whole agent database as it stands now: account, name, phone, branch, location.',
+      ok: function () { return isManager(); },
+      run: function () { agentsExportAll(); } },
+    { k: 'locations', g: 'lists', needs: [], fmt: 'Excel',
+      label: 'Agents with a physical location',
+      note: 'Only the agents somebody has actually found and written down, with who entered it and when.',
+      ok: function () { return can('agents', 'v'); },
+      run: function () { locExport(); } },
+    { k: 'unserved', g: 'lists', needs: ['month'], fmt: 'Excel',
+      label: 'Unserved agents of a month',
+      note: 'Every agent the bank shows transacting whom nobody served, with his branch and location.',
+      ok: function () { return isManager() || can('mybase', 'v'); },
+      run: function (p) { api('unserved_get', { qs: '&month=' + encodeURIComponent(p.month) })
+        .then(function (d) { state._uns = d; unservedExcel(); }); } },
+    { k: 'crdb_excel', g: 'lists', needs: ['month'], fmt: 'Excel',
+      label: 'The bank\'s daily file, month to date',
+      note: 'Day by day, till by till, officer by officer, and both agent lists - the CRDB screen as a workbook.',
+      ok: function () { return isManager() || can('crdb', 'v') || can('mybase', 'v'); },
+      run: function (p) { api('crdb_get', { qs: '&month=' + encodeURIComponent(p.month) })
+        .then(function (d) { state._crdb = d; crdbExcel(); }); } },
+    { k: 'crdb_zip', g: 'lists', needs: ['month'], fmt: 'ZIP',
+      label: 'One folder per BDO (bank file)',
+      note: 'His served and not-served workbooks, ready to forward to each officer.',
+      ok: function () { return isManager(); },
+      run: function (p) { api('crdb_get', { qs: '&month=' + encodeURIComponent(p.month) })
+        .then(function (d) { state._crdb = d; crdbZip(); }); } },
+    { k: 'race_today', g: 'lists', needs: [], fmt: 'Excel',
+      label: 'Acceleration ticks - today',
+      note: 'Who ticked an agent into his withdraw target today, and whether the file has confirmed it.',
+      ok: function () { return isManager() || can('mybase', 'v'); },
+      run: function () { api('accel_race').then(function (d) { state._race = d; state._raceList = 'today'; raceExcel(); }); } },
+    { k: 'race_month', g: 'lists', needs: [], fmt: 'Excel',
+      label: 'Acceleration ticks - this month',
+      note: 'The same list for the whole month, per officer.',
+      ok: function () { return isManager() || can('mybase', 'v'); },
+      run: function () { api('accel_race').then(function (d) { state._race = d; state._raceList = 'month'; raceExcel(); }); } },
+    { k: 'sweep', g: 'lists', needs: ['sweep'], fmt: 'Excel',
+      label: 'An activeness sweep',
+      note: 'Every agent in the chosen sweep with the answer his officer brought back.',
+      ok: function () { return isManager(); },
+      run: function (p) { if (!p.sweep) { toast(t('Pick a sweep first'), 'warn'); return; } sweepExport(p.sweep); } },
+    { k: 'live', g: 'lists', needs: ['date'], fmt: 'Excel',
+      label: 'The live board of a day',
+      note: 'Every KPI the officers ticked on that day, with the hour and the agent.',
+      ok: function () { return isManager(); },
+      run: function (p) {
+        var day = p.date || isoToday();
+        api('live_today', { qs: '&date=' + day + '&dateFrom=' + day + '&dateTo=' + day + '&from=00:00&to=23:59' })
+          .then(function (d) { state._live = d; liveDownload(); });
+      } },
+    /* ---------------- officers, months and flags ---------------- */
+    { k: 'bdos_window', g: 'team', needs: ['month'], fmt: 'Excel',
+      label: 'The officer window of a month',
+      note: 'Every officer: his round, his coverage, his high earners and his score, one row each.',
+      ok: function () { return dlOfficerView(); },
+      run: function (p) { api('bdos', { qs: '&month=' + encodeURIComponent(p.month) })
+        .then(function (d) { state._bdos = d; bdosDownload(); }); } },
+    { k: 'followup', g: 'team', needs: ['month', 'bdo'], fmt: 'Excel',
+      label: 'Follow-up list of one officer',
+      note: 'What he lost, what he has not visited and what is still short of its withdraw target.',
+      ok: function () { return isManager() || can('mybase', 'v'); },
+      run: function (p) {
+        var qs = '&month=' + encodeURIComponent(p.month) + (p.bdo ? '&bdo=' + encodeURIComponent(p.bdo) : '');
+        api('followup', { qs: qs }).then(function (d) { state._fu = d; followupExport(); });
+      } },
+    { k: 'flags', g: 'team', needs: ['month'], fmt: 'Excel',
+      label: 'Flags of a month, one sheet per BDO',
+      note: 'Every claim the performance file did not confirm, and who it was claimed by.',
+      ok: function () { return isManager(); },
+      run: function (p) { api('flags_get', { qs: '&month=' + encodeURIComponent(p.month) })
+        .then(function (d) { state._flags = d; flagsDownload(); }); } },
+    { k: 'combined', g: 'team', needs: ['month'], fmt: 'Excel',
+      label: 'Real performance (file plus field)',
+      note: 'The uploaded file\'s result, the field work it does not contain yet, and the honest sum.',
+      ok: function () { return isManager(); },
+      run: function (p) { api('combined_performance', { qs: '&month=' + encodeURIComponent(p.month) + '&station=' })
+        .then(function (d) { state._combined = d; cbDownload(); }); } },
+    { k: 'he_ns', g: 'team', needs: ['month'], fmt: 'Excel',
+      label: 'High earners nobody has served',
+      note: 'Pick a commission range; every agent comes with the officer who holds him and his location.',
+      ok: function () { return dlOfficerView(); },
+      run: function (p) { state._heMonth = p.month; heNotServedAsk(); } },
+    { k: 'he_all_xls', g: 'team', needs: ['month'], fmt: 'Excel',
+      label: 'High earners, every officer',
+      note: 'His biggest agents, served and not, officer by officer.',
+      ok: function () { return dlOfficerView(); },
+      run: function (p) { heReport('', 'excel', p.month); } },
+    { k: 'he_all_doc', g: 'team', needs: ['month'], fmt: 'Word',
+      label: 'High earners, every officer (Word)',
+      note: 'The same list as a document, for printing or attaching to a letter.',
+      ok: function () { return dlOfficerView(); },
+      run: function (p) { heReport('', 'word', p.month); } },
+    { k: 'he_one_xls', g: 'team', needs: ['month', 'bdo'], fmt: 'Excel',
+      label: 'High earners of one officer',
+      note: 'One officer\'s biggest agents only.',
+      ok: function () { return dlOfficerView(); },
+      run: function (p) { if (!p.bdo) { toast(t('Pick an officer first'), 'warn'); return; } heReport(p.bdo, 'excel', p.month); } },
+    { k: 'he_one_doc', g: 'team', needs: ['month', 'bdo'], fmt: 'Word',
+      label: 'High earners of one officer (Word)',
+      note: 'The same, as a document.',
+      ok: function () { return dlOfficerView(); },
+      run: function (p) { if (!p.bdo) { toast(t('Pick an officer first'), 'warn'); return; } heReport(p.bdo, 'word', p.month); } },
+    { k: 'momx_all', g: 'team', needs: [], fmt: 'Excel',
+      label: 'All BDO monthly weights, one sheet',
+      note: 'Officers down, months across, and the average each one is actually running at.',
+      ok: function () { return can('targets', 'v'); },
+      run: function () { api('bdo_month_matrix', { qs: '&months=' + (state._momxMonths || 12) })
+        .then(function (d) { state._momx = d; momxAll(); }); } },
+    { k: 'momx_each', g: 'team', needs: [], fmt: 'Excel',
+      label: 'The same, a sheet per month',
+      note: 'For handing one month to one person.',
+      ok: function () { return can('targets', 'v'); },
+      run: function () { api('bdo_month_matrix', { qs: '&months=' + (state._momxMonths || 12) })
+        .then(function (d) { state._momx = d; momxEach(); }); } },
+    { k: 'momx_one', g: 'team', needs: ['month'], fmt: 'Excel',
+      label: 'One month in full, with every KPI',
+      note: 'Each officer\'s target, actual, weight and score on every KPI of that month.',
+      ok: function () { return can('targets', 'v'); },
+      run: function (p) { momxOne(p.month); } }
+  ];
+  function dlItem(k) {
+    for (var i = 0; i < DL_ITEMS.length; i++) if (DL_ITEMS[i].k === k) return DL_ITEMS[i];
+    return null;
+  }
+  function dlGroup(g) { return DL_ITEMS.filter(function (it) { return it.g === g && it.ok(); }); }
+  /* the picture reports need the scorecard, which is management's; the till
+   * report needs the bank's file. The two moved panels (prepared reports, the
+   * date-range report) are management's as they always were. */
+  function dlTabs() {
+    var out = [];
+    if (isManager() || dlTillOk()) out.push('pics');
+    if (dlGroup('lists').length || isManager()) out.push('lists');
+    if (dlGroup('team').length || isManager()) out.push('team');
+    return out;
+  }
+  function viewDownloads(v) {
+    var tabs = dlTabs();
+    if (!tabs.length) { v.innerHTML = '<div class="panel"><p class="note">' + t('You have no downloads.') + '</p></div>'; return; }
+    if (tabs.indexOf(state._dlTab) < 0) state._dlTab = tabs[0];
+    v.innerHTML = '<h1 class="page-title">' + t('Downloads') + '</h1>' +
+      '<p class="page-sub">' + t('Every file this app can produce, in one place. Pick the month, the officer or the day here - nothing depends on which screen you opened first.') + '</p>' +
+      '<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:12px">' +
+      tabs.map(function (k) {
+        return '<button class="role-chip' + (k === state._dlTab ? ' active' : '') + '" data-action="dlTab" data-v="' + k + '">' +
+          esc(t(DL_TAB_LABELS[k])) + '</button>';
+      }).join('') + '</div>' +
+      '<div id="dlBox"></div>';
+    dlPaint();
+  }
+  function dlPaint() {
+    var box = elById('dlBox');
+    if (!box) return;
+    var tab = state._dlTab || 'pics';
+    box.innerHTML = tab === 'pics' ? dlPicsHtml()
+      : (dlMonthBar() + (tab === 'lists'
+          ? dlRowsHtml('lists') + (isManager() ? rangeReportPanel() : '')
+          : (isManager() ? reportPanelHtml() : '') + dlRowsHtml('team')));
+    if (tab === 'pics') dlCardLoad();
+    else dlFill();
+  }
+  /* one month for the whole tab - every entry that needs one reads this */
+  function dlMonthBar() {
+    return '<div class="toolbar"><div class="field"><label>' + t('Month') + '</label>' +
+      '<input id="dlMonth" type="month" value="' + esc(dlMonth()) + '" data-change="dlMonth"></div>' +
+      '<span class="note">' + t('Everything below that needs a month uses this one.') + '</span></div>';
+  }
+  function dlRowsHtml(g) {
+    var rows = dlGroup(g);
+    if (!rows.length) return '';
+    return '<div class="panel"><h2>' + svg('download') +
+      t(g === 'lists' ? 'Lists and files' : 'Officers, months and flags') + '</h2>' +
+      '<div class="dl-list">' + rows.map(function (it) {
+        return '<div class="dl-row" data-k="' + it.k + '">' +
+          '<div class="dl-what"><b>' + esc(t(it.label)) + '</b>' +
+          '<div class="note">' + esc(t(it.note)) + '</div></div>' +
+          (it.needs.indexOf('bdo') >= 0 && dlOfficerView() ? '<select class="dlBdo" aria-label="' + esc(t('Officer')) + '"></select>' : '') +
+          (it.needs.indexOf('sweep') >= 0 ? '<select class="dlSweep" aria-label="' + esc(t('Sweep')) + '"></select>' : '') +
+          (it.needs.indexOf('date') >= 0 ? '<input class="dlDate" type="date" value="' + esc(isoToday()) + '" max="' + esc(isoToday()) + '" aria-label="' + esc(t('Day')) + '">' : '') +
+          '<button class="btn" data-action="dlGo" data-k="' + it.k + '">' + svg('download') + ' ' + esc(t(it.fmt || 'Excel')) + '</button>' +
+          '</div>';
+      }).join('') + '</div></div>';
+  }
+  /* the officer and sweep pickers, filled once for the whole tab */
+  function dlFill() {
+    var bs = document.querySelectorAll('select.dlBdo');
+    if (bs.length) {
+      api('bdos', { qs: '&month=' + encodeURIComponent(dlMonth()), silent: true }).then(function (d) {
+        var opts = (d.rows || []).map(function (b) {
+          return '<option value="' + esc(b.bdo) + '">' + esc(b.name || b.bdo) + '</option>';
+        }).join('');
+        Array.prototype.forEach.call(document.querySelectorAll('select.dlBdo'), function (s) {
+          s.innerHTML = opts || '<option value="">' + esc(t('no officers yet')) + '</option>';
+        });
+      }, function () {});
+    }
+    var sw = document.querySelectorAll('select.dlSweep');
+    if (sw.length) {
+      api('sweep_progress', { silent: true }).then(function (d) {
+        var list = d.sweeps || [];
+        var opts = list.map(function (s) {
+          return '<option value="' + esc(s.id) + '">' + esc(s.label || ('#' + s.id)) +
+            (s.date_from ? ' (' + esc(s.date_from) + ' - ' + esc(s.date_to) + ')' : '') +
+            (s.status === 'OPEN' ? ' *' : '') + '</option>';
+        }).join('');
+        Array.prototype.forEach.call(document.querySelectorAll('select.dlSweep'), function (s) {
+          s.innerHTML = opts || '<option value="">' + esc(t('no sweep yet')) + '</option>';
+        });
+      }, function () {});
+    }
+    if (elById('repBdo')) reportBdosLoad();
+  }
+
+  /*
+   * ---------------- THE PICTURE REPORTS ----------------
+   *
+   * The report is built from the month's scorecard, which is loaded once when
+   * the tab opens - so the item picker can start from the month's own weights
+   * and the comparison knows whether there are two photographs to compare.
+   */
+  function dlCardLoad() {
+    var m = dlMonth();
+    if (!(isManager())) { dlPickPaint(); return; }
+    api('branch_scorecard', { qs: '&month=' + encodeURIComponent(m), silent: true }).then(function (d) {
+      state._dlCard = d;
+      /* the boxes start at the month's own weights and follow the month you
+       * pick - until somebody actually types one, which is his to keep */
+      if (!state._dlW || !state._dlWTouched) {
+        state._dlW = {};
+        Object.keys(d.weights || {}).forEach(function (k) { state._dlW[k] = Number(d.weights[k]) || 0; });
+      }
+      dlPickPaint();
+    }, function (e) {
+      state._dlCard = null;
+      var b = elById('dlPick');
+      if (b) b.innerHTML = errBox(e);
+    });
+  }
+  function dlPickPaint() {
+    var b = elById('dlPick');
+    if (b) b.innerHTML = dlPickHtml();
+    var n = elById('dlNote');
+    if (n) n.innerHTML = dlPicsNote();
+  }
+  function dlPicsNote() {
+    var d = state._dlCard;
+    if (!d) return t('Loading this month...');
+    var snaps = d.snaps || [];
+    var bits = [fmt((d.officers || []).length) + ' ' + t('officers with a branch')];
+    if (d.weightsFrom) bits.push(t('weights') + ': ' + esc(d.weightsFrom));
+    var dlWs = state._dlW || {};
+    if (dlReweighted(d, dlWs)) bits.push('<b>' + t('your own weights') + '</b>');
+    bits.push(snaps.length >= 2
+      ? t('comparison ready') + ': ' + esc(snaps[0].dayText) + ' ' + t('against') + ' ' + esc(snaps[1].dayText)
+      : snaps.length === 1
+        ? t('one bank file photographed so far') + ' (' + esc(snaps[0].dayText) + ') - ' + t('the comparison needs two')
+        : t('no bank file photographed yet - the comparison starts at the next upload'));
+    return bits.join(' &middot; ');
+  }
+  function dlCols() {
+    var box = document.querySelectorAll('.dlCol');
+    if (!box.length) return (state._dlCols || SC_DEFAULT).slice();
+    var out = [];
+    Array.prototype.forEach.call(box, function (c) { if (c.checked) out.push(c.value); });
+    return out;
+  }
+  function dlWeights() {
+    var ins = document.querySelectorAll('.dlW');
+    /* the comparison hides the boxes: with nothing on screen to read, the
+     * weights already chosen stand - they are not all zero */
+    if (!ins.length) return state._dlW || {};
+    var out = {};
+    Array.prototype.forEach.call(ins, function (i) {
+      out[i.getAttribute('data-kpi')] = Number(i.value) || 0;
+    });
+    return out;
+  }
+  /* did anybody actually change a weight? If not the picture keeps the office's
+   * own score, untouched, rather than one this screen recomputed */
+  function dlReweighted(d, ws) {
+    var off = d.weights || {};
+    var keys = Object.keys(ws);
+    for (var i = 0; i < keys.length; i++) {
+      if ((Number(off[keys[i]]) || 0) !== (Number(ws[keys[i]]) || 0)) return true;
+    }
+    return false;
+  }
+  function dlPickHtml() {
+    var chosen = state._dlCols || SC_DEFAULT;
+    var w = state._dlW || {};
+    var cmp = state._dlMode === 'cmp';
+    return '<div class="dl-pick">' + SC_ITEMS.map(function (it) {
+      var on = chosen.indexOf(it.k) >= 0;
+      var nm = t(it.label.join(' '));
+      return '<label class="dl-item' + (on ? ' on' : '') + '">' +
+        '<input type="checkbox" class="dlCol" value="' + it.k + '"' + (on ? ' checked' : '') +
+          ' aria-label="' + esc(t('Put it on the picture') + ': ' + nm) + '">' +
+        '<span class="dl-name">' + esc(nm) + '</span>' +
+        (it.kpi && !cmp
+          ? '<input type="number" class="dlW" data-kpi="' + it.kpi + '" min="0" max="100" step="1" value="' +
+            esc(w[it.kpi] == null ? '' : w[it.kpi]) + '" title="' + esc(t('Its weight in the score, %')) +
+            '" aria-label="' + esc(nm + ' - ' + t('Its weight in the score, %')) + '"><i class="dl-pc">%</i>'
+          : '<i class="note dl-pc">' + t(it.kpi ? 'as signed off' : 'not scored') + '</i>') +
+        '</label>';
+    }).join('') + '</div>' +
+      '<p class="note" style="margin:8px 0 0">' + (cmp
+        ? t('A comparison carries the score each file was signed off with, so the weights do not apply to it.')
+        : t('The weights start at this month\'s own. Change one and the SCORE column is recomputed for this picture only - nobody\'s real score and no month\'s official weights are touched.')) + '</p>';
+  }
+  function dlPicsHtml() {
+    var mode = state._dlMode === 'cmp' ? 'cmp' : 'now';
+    var mgr = isManager();
+    return (mgr ? '<div class="panel"><h2>' + svg('chart') + t('BDO performance report') + '</h2>' +
+      '<p class="note" id="dlNote">' + dlPicsNote() + '</p>' +
+      '<div class="toolbar">' +
+      '<div class="field"><label>' + t('Month') + '</label>' +
+      '<input id="dlMonth" type="month" value="' + esc(dlMonth()) + '" data-change="dlMonth"></div>' +
+      '<div class="row" style="gap:6px;flex-wrap:wrap">' +
+      '<button class="role-chip' + (mode === 'now' ? ' active' : '') + '" data-action="dlMode" data-v="now">' +
+      t('The report as it stands') + '</button>' +
+      '<button class="role-chip' + (mode === 'cmp' ? ' active' : '') + '" data-action="dlMode" data-v="cmp">' +
+      t('What moved since the last bank file') + '</button>' +
+      '</div></div>' +
+      '<div class="sec"><h3>' + t('What goes on the picture') + '</h3>' +
+      '<div id="dlPick">' + dlPickHtml() + '</div></div>' +
+      '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:14px">' +
+      '<button class="btn" data-action="dlPic" data-v="png">' + svg('download') + ' PNG</button>' +
+      '<button class="ghost" data-action="dlPic" data-v="pdf">' + svg('download') + ' PDF</button>' +
+      (mode === 'now' ? '<button class="ghost" data-action="dlPic" data-v="xlsx">' + svg('download') + ' Excel</button>' : '') +
+      '<div class="spacer"></div>' +
+      '<button class="ghost" data-action="dlPic" data-v="view">' + svg('eye') + ' ' + t('Show it here first') + '</button>' +
+      '</div><div id="dlPrev"></div></div>' : '') +
+      (dlTillOk() ? '<div class="panel"><h2>' + svg('dollar') + t('Till performance') + '</h2>' +
+      '<p class="note">' + t('Every till in the bank\'s file: who holds it, where it sits, what it has served this month - and the ones that have gone quiet, in red.') + '</p>' +
+      (mgr ? '' : '<div class="toolbar"><div class="field"><label>' + t('Month') + '</label>' +
+        '<input id="dlMonth" type="month" value="' + esc(dlMonth()) + '" data-change="dlMonth"></div></div>') +
+      '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+      '<button class="btn" data-action="dlTill" data-v="png">' + svg('download') + ' PNG</button>' +
+      '<button class="ghost" data-action="dlTill" data-v="pdf">' + svg('download') + ' PDF</button>' +
+      '<div class="spacer"></div>' +
+      '<button class="ghost" data-action="dlTill" data-v="view">' + svg('eye') + ' ' + t('Show it here first') + '</button>' +
+      '</div><div id="dlTillPrev"></div></div>' : '');
+  }
+  function dlShow(boxId, cv, alt) {
+    var b = elById(boxId);
+    if (!b) return;
+    b.innerHTML = '<img class="dl-prev" alt="' + esc(alt) + '" src="' + cv.toDataURL('image/png') + '">';
+  }
+  function dlPic(kind) {
+    var d = state._dlCard;
+    if (!d) { toast(t('Still loading this month - try again in a moment'), 'warn'); return; }
+    if (!(d.officers || []).length) { toast(t('No BDO holds a branch yet - assign branches first.'), 'warn'); return; }
+    var cols = dlCols();
+    if (!cols.length) { toast(t('Tick at least one item for the picture'), 'warn'); return; }
+    state._dlCols = cols;
+    var cv, base;
+    if (state._dlMode === 'cmp') {
+      cv = scoreComparePng(d, { cols: cols });
+      if (!cv) { toast(t('Only one bank file has been photographed - the comparison appears after the next upload'), 'warn'); return; }
+      base = 'BDO report - what moved by ' + (d.snaps[0].dayText || d.monthName);
+    } else {
+      var ws = dlWeights();
+      state._dlW = ws;
+      if (kind === 'xlsx') {
+        if (!xlsxReady()) return;
+        XLSX.writeFile(scorecardXlsx(d), 'BDO Performance Report - ' + d.monthName + '.xlsx');
+        toast(t('Report downloaded'), 'ok');
+        return;
+      }
+      cv = scorecardPng(d, { cols: cols, weights: ws, reweighted: dlReweighted(d, ws) });
+      base = 'BDO Performance Report - ' + d.monthName;
+    }
+    dlShow('dlPrev', cv, t('BDO performance report'));
+    if (kind === 'view') return;
+    if (kind === 'pdf') canvasPdf(cv, base); else canvasPng(cv, base);
+  }
+  function dlTill(kind) {
+    api('till_report', { qs: '&month=' + encodeURIComponent(dlMonth()) }).then(function (d) {
+      if (!(d.tills || []).length) { toast(t('No till in the bank file for this month yet'), 'warn'); return; }
+      var cv = tillPng(d), base = 'Till performance - ' + d.monthName;
+      dlShow('dlTillPrev', cv, t('Till performance'));
+      if (kind === 'view') return;
+      if (kind === 'pdf') canvasPdf(cv, base); else canvasPng(cv, base);
+    }).catch(function (e) { toast(e.message, 'err'); });
+  }
   function viewCrdb(v) {
     var mgr = isManager();
     v.innerHTML = '<h1 class="page-title">' + t('CRDB Daily') + '</h1>' +
@@ -2767,9 +3239,6 @@
       }).join('');
     var body = tab === 'yday' ? crdbBranchDayHtml(d) : tab === 'tills' ? crdbTillsHtml(d) : tab === 'bdos' ? crdbBdosHtml(d) : tab === 'served' ? crdbServedHtml(d) : crdbUnservedHtml(d);
     return '<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:10px">' + chips + '<div class="spacer"></div>' +
-      '<button class="ghost mini" data-action="crdbExcel">' + svg('download') + ' Excel</button>' +
-      (d.manager ? '<button class="ghost mini" data-action="crdbZip" title="' + esc(t('One folder per BDO: his Served and Not served workbooks')) + '">' +
-        svg('download') + ' ' + t('BDO files (ZIP)') + '</button>' : '') +
       (d.manager ? '<button class="ghost mini" data-action="crdbErase" data-v="' + esc(d.month) + '">' + t('Remove this month') + '</button>' : '') + '</div>' +
       '<p class="note">' + t('As of') + ' <b>' + esc(crdbDayText(d.last)) + '</b>' +
       (d.asOf && d.asOf !== d.last ? ' &middot; ' + t('month lists from') + ' ' + esc(crdbDayText(d.asOf)) : '') +
@@ -3384,8 +3853,7 @@
     var listHead = '<div class="row" style="gap:6px;margin-bottom:8px">' +
       '<button class="role-chip' + (list === 'today' ? ' active' : '') + '" data-action="raceList" data-v="today">' + t('Today') + ' <b>' + fmt(todays.length) + '</b></button>' +
       '<button class="role-chip' + (list === 'month' ? ' active' : '') + '" data-action="raceList" data-v="month">' + t('This month') + ' <b>' + fmt(all.length) + '</b></button>' +
-      '<div class="spacer"></div><button class="ghost mini race-xl" data-action="raceExcel">' + svg('download') + ' ' +
-      (list === 'today' ? t('Excel - today, per BDO') : t('Excel - this month, per BDO')) + '</button></div>';
+      '</div>';
     return '<div class="panel race">' + head + hero + board + listHead +
       '<div class="tablewrap cardwrap"><table class="cardable"><thead><tr><th>' + t('Agent') + '</th><th>' + t('Branch') + '</th><th>BDO</th><th>' +
       t('When') + '</th><th>' + t('Txn / target') + '</th><th>' + t('Status') + '</th></tr></thead><tbody>' + agentRows + '</tbody></table></div></div>';
@@ -3520,8 +3988,7 @@
       t('Turned inactive') + ' (' + fmt((d.lost || []).length) + ')</button>' +
       '<button class="' + (tab === 'accel' ? 'btn' : 'ghost') + ' mini" data-action="fuTab" data-t="accel">' +
       t('Acceleration pending') + ' (' + fmt((d.accel || []).length) + ')</button>' +
-      '<div class="spacer"></div>' +
-      '<button class="ghost mini" data-action="fuExport">' + svg('download') + ' ' + t('Excel') + '</button></div>' +
+      '</div>' +
       '<p class="note" style="margin:0 0 8px">' + esc(d.name) +
       ((d.branches || []).length ? ' &middot; ' + esc(d.branches.join(', ')) : '') +
       ' &middot; ' + esc(d.monthName) + ' &middot; ' + fmt(d.agents) + ' ' + t('agents') + '</p>';
@@ -3828,7 +4295,7 @@
     if (lo !== '' && hi !== '' && Number(lo) > Number(hi)) { var sw = lo; lo = hi; hi = sw; }
     state._heRange = { min: lo === '' ? null : lo, max: hi === '' ? null : hi };
     closeModal();
-    heNotServedDownload(lo, hi);
+    heNotServedDownload(lo, hi, state._heMonth || '');
   }
   function heRangeLabel(lo, hi) {
     var f = function (v) { return fmt(Number(v)); };
@@ -3837,9 +4304,10 @@
     if (hi == null) return f(lo) + ' ' + t('and above');
     return f(lo) + ' - ' + f(hi);
   }
-  function heNotServedDownload(lo, hi) {
+  function heNotServedDownload(lo, hi, month) {
     if (!xlsxReady()) return;
-    var m = state._bdMonth || state.openMonth || curMonth();
+    /* the month comes from whichever screen asked for the list (v2.5) */
+    var m = month || state._bdMonth || state.openMonth || curMonth();
     var qs = '&month=' + encodeURIComponent(m) +
       (lo ? '&min=' + encodeURIComponent(lo) : '') + (hi ? '&max=' + encodeURIComponent(hi) : '');
     toast(t('Building the list...'), 'ok');
@@ -4057,8 +4525,6 @@
       }).join('') + '</select></div>' +
       '<div class="field"><label>' + t('Show') + '</label><select id="agentPer">' + perOpts + '</select></div>' +
       '<button class="ghost" data-action="agentClear">' + t('Clear') + '</button>' +
-      (restricted ? '' : '<button class="ghost mini" data-action="locExport" title="Download all agents that have a physical location">' + svg('pin') + ' Locations</button>') +
-      (isManager() ? '<button class="ghost mini" data-action="agentsExport" title="' + esc(t('Every agent, one sheet per BDO')) + '">' + svg('download') + ' ' + t('All agents') + '</button>' : '') +
       '<div class="spacer"></div><span class="note fbox-keep" id="agentsInfo">Loading...</span></div>' +
       '<div class="panel wide"><div class="tablewrap tall cardwrap"><table class="cardable"><thead><tr><th>Account</th><th>Name</th><th>Phone</th><th>Branch</th><th>Physical Location</th><th>KPIs &mdash; Served / Visit / APK / Active</th>' +
       '</tr></thead><tbody id="agentsBody"></tbody></table></div>' +
@@ -4289,7 +4755,6 @@
     return opener +
       '<div class="row" style="align-items:flex-end;flex-wrap:wrap;gap:8px;margin-bottom:8px">' + picker +
       '<div class="spacer"></div>' +
-      '<button class="ghost" data-action="swExport" data-id="' + sw.id + '">' + svg('download') + t('Download Excel') + '</button>' +
       (canE && sw.status === 'OPEN' ? '<button class="ghost" data-action="swClose" data-id="' + sw.id + '">' + t('Close this sweep') + '</button>' : '') +
       '</div>' +
       '<p class="note">' + esc(sw.label) + ' &middot; ' + esc(sw.date_from) + ' - ' + esc(sw.date_to) +
@@ -5475,15 +5940,6 @@
       })
       .catch(function (e) { toast(e.message, 'err'); });
   }
-  /*
-   * ===================== THE BRANCH SCORECARD =====================
-   *
-   * One picture for the wall and one workbook behind it. The picture is drawn
-   * straight onto a canvas, 2400 px wide with big bold type and colour on
-   * every number that matters, so it can be read across a room or on a phone
-   * in a WhatsApp group. The workbook carries the same summary, then one sheet
-   * per BDO with every agent in his branches and his status on every KPI.
-   */
   function scPct(n, d) { return d ? Math.round(n / d * 100) : 0; }
   /* green / amber / red, as fill + ink - a document, so fixed colours, not the theme */
   function scBand(p) {
@@ -5491,16 +5947,22 @@
     if (p >= 50) return ['#fff1c7', '#8a5a00'];
     return ['#ffdcd6', '#a3271b'];
   }
-  function scorecardPng(d) {
-    var W = 2400, M = 60, HEAD = 250, TH = 120, RH = 140, FOOT = 120;
-    var offs = d.officers || [];
-    /* branches nobody holds are one line of their own, under the office total */
-    var vac = d.vacant && d.vacant.agents ? d.vacant : null;
-    var H = HEAD + TH + RH * (offs.length + 1 + (vac ? 1 : 0)) + FOOT;
+  /*
+   * ---------------- THE DRAWING KIT ----------------
+   *
+   * Three reports are drawn on a canvas: the BDO performance card, the same
+   * card as a comparison against the previous file, and the till report. They
+   * share one font stack, one shrink-to-fit text routine and one letterhead,
+   * so a picture from this app always looks like a picture from this app.
+   *
+   * Document colours are fixed and never the theme's: these leave the app as
+   * a file and are read on somebody else's phone, in somebody else's group.
+   */
+  var PIC_FONT = '"Segoe UI", Roboto, Arial, sans-serif';
+  function picKit(W, H) {
     var cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     var g = cv.getContext('2d');
-    var F = '"Segoe UI", Roboto, Arial, sans-serif';
-    function font(px, w) { g.font = (w || 700) + ' ' + px + 'px ' + F; }
+    function font(px, w) { g.font = (w || 700) + ' ' + px + 'px ' + PIC_FONT; }
     /* shrink until it fits - a long name must never run into the next column -
      * but never below minPx: past that it is cut short with an ellipsis, so a
      * long name stays readable from across the room */
@@ -5515,28 +5977,110 @@
       g.fillStyle = colour; g.textAlign = align || 'left'; g.textBaseline = 'middle';
       g.fillText(s, x, y);
     }
-    var cols = [
-      { k: 'bdo', label: ['BDO / BRANCH'], w: 400 },
-      { k: 'agents', label: ['AGENTS'], w: 170 },
-      { k: 'served', label: ['SERVED'], w: 230 },
-      { k: 'float', label: ['FLOAT SERVED', '(TZS)'], w: 320 },
-      { k: 'visit', label: ['VISITS'], w: 220 },
-      { k: 'accel', label: ['TXN', 'ACCELERATION'], w: 230 },
-      { k: 'woken', label: ['INACTIVE', 'TO ACTIVE'], w: 170 },
-      { k: 'lost', label: ['ACTIVE TO', 'INACTIVE'], w: 170 },
-      { k: 'net', label: ['NET', 'ACTIVE'], w: 160 },
-      { k: 'score', label: ['SCORE'], w: 210 }
-    ];
-    var x0 = M; cols.forEach(function (c) { c.x = x0; x0 += c.w; });
-
     g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H);
-    /* letterhead */
-    g.fillStyle = '#14213d'; g.fillRect(0, 0, W, HEAD);
-    g.fillStyle = '#f57c00'; g.fillRect(0, HEAD - 12, W, 12);
-    text('HARDWARE SUPERMARKETS – CRDB SUPER AGENT', M, 70, 1500, 34, '#c9d3e6', 'left', 700);
-    text('BDO PERFORMANCE REPORT', M, 150, 1500, 76, '#ffffff', 'left', 800);
-    text(String(d.monthName || '').toUpperCase(), W - M, 110, 700, 60, '#ffffff', 'right', 800);
-    text('As at ' + d.generated, W - M, 170, 700, 32, '#c9d3e6', 'right', 600);
+    return { cv: cv, g: g, font: font, text: text };
+  }
+  /* the letterhead every picture carries */
+  function picHead(k, W, M, HEAD, title, right1, right2) {
+    k.g.fillStyle = '#14213d'; k.g.fillRect(0, 0, W, HEAD);
+    k.g.fillStyle = '#f57c00'; k.g.fillRect(0, HEAD - 12, W, 12);
+    k.text('HARDWARE SUPERMARKETS \u2013 CRDB SUPER AGENT', M, 70, W - 2 * M - 760, 34, '#c9d3e6', 'left', 700);
+    k.text(title, M, 150, W - 2 * M - 760, 76, '#ffffff', 'left', 800);
+    k.text(String(right1 || '').toUpperCase(), W - M, 110, 700, 60, '#ffffff', 'right', 800);
+    k.text(right2 || '', W - M, 170, 700, 32, '#c9d3e6', 'right', 600);
+  }
+  /* lay a column set out from M and give back the width the picture needs */
+  /* 2026-11-26 -> 26 Nov 2026: a date in the small print of a picture */
+  function picDay(v) {
+    if (!v) return '';
+    var x = new Date(v + 'T00:00:00');
+    return isNaN(x) ? v : x.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+  function picCols(cols, M) {
+    var x = M;
+    cols.forEach(function (c) { c.x = x; x += c.w; });
+    return x + M;
+  }
+
+  /*
+   * ===================== THE BRANCH SCORECARD =====================
+   *
+   * One picture for the wall and one workbook behind it. The picture is drawn
+   * straight onto a canvas with big bold type and colour on every number that
+   * matters, so it can be read across a room or on a phone in a WhatsApp
+   * group. The workbook carries the same summary, then one sheet per BDO with
+   * every agent in his branches and his status on every KPI.
+   *
+   * WHICH COLUMNS, AND WEIGHED HOW (v2.5). The office does not send the same
+   * picture every month: a month about waking agents up does not need the
+   * float column, and a month about float does not need three activeness
+   * columns. So the items are chosen before the picture is drawn, and each
+   * scored KPI carries a weight you can type - the SCORE column is then
+   * recomputed exactly the way the server computes it (pct x weight, over the
+   * weights that count), FOR THIS PICTURE ONLY. Nobody's real score, and no
+   * month's official weights, are touched by anything on this screen.
+   */
+  var SC_ITEMS = [
+    { k: 'agents', label: ['AGENTS'], w: 170, kpi: '', good: 'up' },
+    { k: 'served', label: ['SERVED'], w: 230, kpi: 'serving', good: 'up' },
+    { k: 'float', label: ['FLOAT SERVED', '(TZS)'], w: 320, kpi: 'float', good: 'up' },
+    { k: 'visit', label: ['VISITS'], w: 220, kpi: 'visits', good: 'up' },
+    { k: 'apk', label: ['APK', 'UPDATED'], w: 190, kpi: 'apk', good: 'up' },
+    { k: 'accel', label: ['TXN', 'ACCELERATION'], w: 230, kpi: 'accel', good: 'up' },
+    { k: 'woken', label: ['INACTIVE', 'TO ACTIVE'], w: 170, kpi: 'activeness', good: 'up' },
+    { k: 'lost', label: ['ACTIVE TO', 'INACTIVE'], w: 170, kpi: '', good: 'down' },
+    { k: 'net', label: ['NET', 'ACTIVE'], w: 160, kpi: '', good: 'up' },
+    { k: 'score', label: ['SCORE'], w: 210, kpi: '', good: 'up' }
+  ];
+  /* what the report has always shown - APK is the one you opt into */
+  var SC_DEFAULT = ['agents', 'served', 'float', 'visit', 'accel', 'woken', 'lost', 'net', 'score'];
+  function scChosen(opts) {
+    var want = (opts && opts.cols && opts.cols.length) ? opts.cols : SC_DEFAULT;
+    var out = SC_ITEMS.filter(function (it) { return want.indexOf(it.k) >= 0; });
+    return out.length ? out : SC_ITEMS.filter(function (it) { return SC_DEFAULT.indexOf(it.k) >= 0; });
+  }
+  /*
+   * THE SAME ARITHMETIC AS bdo_score() IN lib/helpers.php: each KPI's pct
+   * (already capped at 100 by the server) times its weight, over the weights
+   * that actually count - a KPI with no weight or no target is not scored, so
+   * it cannot drag the average down for work nobody asked for. Typing the
+   * month's own weights back in therefore reproduces the real score exactly;
+   * the picture only re-scores when a weight was actually changed.
+   */
+  function scReScore(o, weights) {
+    var kp = o.scoreKpis;
+    if (!kp) return null;
+    var acc = 0, wsum = 0;
+    Object.keys(kp).forEach(function (key) {
+      var w = Number((weights || {})[key]) || 0, q = kp[key] || {};
+      if (w > 0 && Number(q.target) > 0 && q.pct !== null && q.pct !== undefined) {
+        acc += Number(q.pct) * w; wsum += w;
+      }
+    });
+    return wsum > 0 ? Math.round(acc / wsum) : null;
+  }
+  function scorecardPng(d, opts) {
+    opts = opts || {};
+    var items = scChosen(opts);
+    var M = 60, HEAD = 250, TH = 120, RH = 140, FOOT = 120;
+    var offs = d.officers || [];
+    /* branches nobody holds are one line of their own, under the office total */
+    var vac = d.vacant && d.vacant.agents ? d.vacant : null;
+    var H = HEAD + TH + RH * (offs.length + 1 + (vac ? 1 : 0)) + FOOT;
+    var cols = [{ k: 'bdo', label: ['BDO / BRANCH'], w: 400 }].concat(items.map(function (it) {
+      return { k: it.k, label: it.label, w: it.w };
+    }));
+    var W = picCols(cols, M);
+    var k = picKit(W, H), g = k.g, text = k.text, font = k.font;
+    var byKey = {}; cols.forEach(function (c) { byKey[c.k] = c; });
+    /* the score each row carries: the office's own, or the one your weights make */
+    var scoreOf = function (o) { return opts.reweighted ? scReScore(o, opts.weights) : o.score; };
+    var shown = offs.map(scoreOf);
+    var sSum = 0, sN = 0;
+    shown.forEach(function (s) { if (s !== null && s !== undefined) { sSum += s; sN++; } });
+    var totalScore = opts.reweighted ? (sN ? Math.round(sSum / sN) : null) : d.totals.score;
+
+    picHead(k, W, M, HEAD, 'BDO PERFORMANCE REPORT', d.monthName, 'As at ' + d.generated);
 
     /* column headings */
     var y = HEAD;
@@ -5544,78 +6088,81 @@
     cols.forEach(function (c) {
       var cx = c.k === 'bdo' ? c.x + 16 : c.x + c.w / 2;
       var al = c.k === 'bdo' ? 'left' : 'center';
-      c.label.forEach(function (line, i) {
-        var off = c.label.length > 1 ? (i ? 20 : -20) : 0;
+      c.label.forEach(function (line, ix) {
+        var off = c.label.length > 1 ? (ix ? 20 : -20) : 0;
         text(line, cx, y + TH / 2 + off, c.w - 16, 30, '#14213d', al, 800);
       });
     });
     y += TH;
 
-    /* one cell: a big number, an optional small line under it, an optional tint */
     /* the float column is set in ONE size, the largest that fits its widest
      * figure, so a billion does not shrink beside a million */
     var floatPx = 58;
-    (function () {
-      var fc = cols[3], vals = offs.concat([d.totals]).concat(vac ? [vac] : []);
+    if (byKey['float']) {
+      var fc = byKey['float'], vals = offs.concat([d.totals]).concat(vac ? [vac] : []);
       font(floatPx, 800);
       while (floatPx > 30 && vals.some(function (o) {
         return o.float != null && g.measureText(fmt(o.float)).width > fc.w - 20;
       })) { floatPx -= 2; font(floatPx, 800); }
-    })();
+    }
+    /* one cell: a big number, an optional small line under it, an optional tint */
     function cell(c, yy, big, small, fill, ink) {
+      if (!c) return;
       if (fill) { g.fillStyle = fill; g.fillRect(c.x + 6, yy + 8, c.w - 12, RH - 16); }
       text(big, c.x + c.w / 2, yy + RH / 2 - (small ? 16 : 0), c.w - 20, c.k === 'float' ? floatPx : 58, ink || '#111111', 'center', 800);
       if (small) text(small, c.x + c.w / 2, yy + RH / 2 + 38, c.w - 20, 28, ink || '#555555', 'center', 600);
     }
-    function rowOf(o, yy, isTotal, isVacant) {
+    function rowOf(o, yy, isTotal, isVacant, score) {
       var sp = scPct(o.served, o.agents), vp = scPct(o.visited, o.agents), ap = scPct(o.accelDone, o.accelTarget);
       var net = o.woken - o.lost;
-      var c = cols;
+      var c0 = cols[0];
       if (isTotal) {
-        text('TOTAL', c[0].x + 16, yy + RH / 2 - 18, c[0].w - 24, 50, '#ffffff', 'left', 800);
-        text(offs.length + ' BDOs', c[0].x + 16, yy + RH / 2 + 32, c[0].w - 24, 28, '#c9d3e6', 'left', 600);
+        text('TOTAL', c0.x + 16, yy + RH / 2 - 18, c0.w - 24, 50, '#ffffff', 'left', 800);
+        text(offs.length + ' BDOs', c0.x + 16, yy + RH / 2 + 32, c0.w - 24, 28, '#c9d3e6', 'left', 600);
       } else if (isVacant) {
-        text('UNALLOCATED BRANCHES', c[0].x + 16, yy + RH / 2 - 18, c[0].w - 24, 40, '#444444', 'left', 800, 26);
-        text((o.branches || []).join(', ') || '-', c[0].x + 16, yy + RH / 2 + 32, c[0].w - 24, 28, '#666666', 'left', 600, 22);
+        text('UNALLOCATED BRANCHES', c0.x + 16, yy + RH / 2 - 18, c0.w - 24, 40, '#444444', 'left', 800, 26);
+        text((o.branches || []).join(', ') || '-', c0.x + 16, yy + RH / 2 + 32, c0.w - 24, 28, '#666666', 'left', 600, 22);
       } else {
-        text(String(o.name).toUpperCase(), c[0].x + 16, yy + RH / 2 - 18, c[0].w - 24, 48, '#14213d', 'left', 800, 38);
-        text((o.branches || []).join(', ') || '-', c[0].x + 16, yy + RH / 2 + 32, c[0].w - 24, 30, '#555555', 'left', 600, 24);
+        text(String(o.name).toUpperCase(), c0.x + 16, yy + RH / 2 - 18, c0.w - 24, 48, '#14213d', 'left', 800, 38);
+        text((o.branches || []).join(', ') || '-', c0.x + 16, yy + RH / 2 + 32, c0.w - 24, 30, '#555555', 'left', 600, 24);
       }
       var ink = isTotal ? '#ffffff' : null;
-      cell(c[1], yy, fmt(o.agents), '', null, ink);
+      cell(byKey['agents'], yy, fmt(o.agents), '', null, ink);
       var sb = scBand(sp);
-      cell(c[2], yy, fmt(o.served), sp + '%  (' + fmt(o.agents - o.served) + ' left)', isTotal ? null : sb[0], isTotal ? ink : sb[1]);
+      cell(byKey['served'], yy, fmt(o.served), sp + '%  (' + fmt(o.agents - o.served) + ' left)', isTotal ? null : sb[0], isTotal ? ink : sb[1]);
       /* the full figure, not 1.25B - it must read exactly as the workbook does */
-      cell(c[3], yy, o.float === null || o.float === undefined ? '-' : fmt(o.float), '', null, ink);
+      cell(byKey['float'], yy, o.float === null || o.float === undefined ? '-' : fmt(o.float), '', null, ink);
       var vb = scBand(vp);
-      cell(c[4], yy, fmt(o.visited), vp + '%  (' + fmt(o.agents - o.visited) + ' left)', isTotal ? null : vb[0], isTotal ? ink : vb[1]);
+      cell(byKey['visit'], yy, fmt(o.visited), vp + '%  (' + fmt(o.agents - o.visited) + ' left)', isTotal ? null : vb[0], isTotal ? ink : vb[1]);
+      var kb = scBand(scPct(o.apk, o.agents));
+      cell(byKey['apk'], yy, fmt(o.apk), scPct(o.apk, o.agents) + '%', isTotal ? null : kb[0], isTotal ? ink : kb[1]);
       var ab = scBand(ap);
-      cell(c[5], yy, o.accelTarget ? fmt(o.accelDone) + ' / ' + fmt(o.accelTarget) : '-',
+      cell(byKey['accel'], yy, o.accelTarget ? fmt(o.accelDone) + ' / ' + fmt(o.accelTarget) : '-',
            o.accelTarget ? ap + '%' : '', isTotal || !o.accelTarget ? null : ab[0],
            isTotal ? ink : (o.accelTarget ? ab[1] : '#777777'));
-      cell(c[6], yy, (o.woken ? '+' : '') + fmt(o.woken), '', null, isTotal ? '#9be27a' : (o.woken ? '#1d6b1f' : '#444444'));
-      cell(c[7], yy, (o.lost ? '-' : '') + fmt(o.lost), '', null, isTotal ? '#ff9d92' : (o.lost ? '#a3271b' : '#444444'));
+      cell(byKey['woken'], yy, (o.woken ? '+' : '') + fmt(o.woken), '', null, isTotal ? '#9be27a' : (o.woken ? '#1d6b1f' : '#444444'));
+      cell(byKey['lost'], yy, (o.lost ? '-' : '') + fmt(o.lost), '', null, isTotal ? '#ff9d92' : (o.lost ? '#a3271b' : '#444444'));
       var nb = net > 0 ? ['#dcf5d3', '#1d6b1f'] : net < 0 ? ['#ffdcd6', '#a3271b'] : ['#eeeeee', '#444444'];
-      cell(c[8], yy, (net > 0 ? '+' : net < 0 ? '-' : '') + fmt(Math.abs(net)), '', isTotal ? null : nb[0],
+      cell(byKey['net'], yy, (net > 0 ? '+' : net < 0 ? '-' : '') + fmt(Math.abs(net)), '', isTotal ? null : nb[0],
            isTotal ? (net >= 0 ? '#9be27a' : '#ff9d92') : nb[1]);
-      if (isVacant) { cell(c[9], yy, '-', '', null, '#777777'); return; }
-      var has = o.score !== null && o.score !== undefined;
-      var scb = scBand(has ? o.score : 0);
-      cell(c[9], yy, has ? o.score + '%' : '-', isTotal && has ? 'average' : '',
+      if (isVacant) { cell(byKey['score'], yy, '-', '', null, '#777777'); return; }
+      var has = score !== null && score !== undefined;
+      var scb = scBand(has ? score : 0);
+      cell(byKey['score'], yy, has ? score + '%' : '-', isTotal && has ? 'average' : '',
            isTotal || !has ? null : scb[0], isTotal ? ink : (has ? scb[1] : '#777777'));
     }
-    offs.forEach(function (o, i) {
-      g.fillStyle = i % 2 ? '#f6f8fb' : '#ffffff'; g.fillRect(0, y, W, RH);
-      rowOf(o, y, false);
+    offs.forEach(function (o, ix) {
+      g.fillStyle = ix % 2 ? '#f6f8fb' : '#ffffff'; g.fillRect(0, y, W, RH);
+      rowOf(o, y, false, false, shown[ix]);
       g.fillStyle = '#d5dbe6'; g.fillRect(M, y + RH - 2, W - 2 * M, 2);
       y += RH;
     });
     g.fillStyle = '#14213d'; g.fillRect(0, y, W, RH);
-    rowOf(d.totals, y, true);
+    rowOf(d.totals, y, true, false, totalScore);
     y += RH;
     if (vac) {
       g.fillStyle = '#eceff3'; g.fillRect(0, y, W, RH);
-      rowOf(vac, y, false, true);
+      rowOf(vac, y, false, true, null);
       y += RH;
     }
 
@@ -5623,20 +6170,272 @@
     var ky = y + FOOT / 2, kx = M;
     text('Key:', kx, ky, 120, 30, '#333333', 'left', 700);
     kx += 90;
-    [['#dcf5d3', '80% and above'], ['#fff1c7', '50% - 79%'], ['#ffdcd6', 'Below 50%']].forEach(function (k) {
-      g.fillStyle = k[0]; g.fillRect(kx, ky - 18, 44, 36);
+    [['#dcf5d3', '80% and above'], ['#fff1c7', '50% - 79%'], ['#ffdcd6', 'Below 50%']].forEach(function (key) {
+      g.fillStyle = key[0]; g.fillRect(kx, ky - 18, 44, 36);
       g.strokeStyle = '#b8c0cc'; g.lineWidth = 2; g.strokeRect(kx, ky - 18, 44, 36);
-      text(k[1], kx + 60, ky, 320, 30, '#333333', 'left', 600);
+      text(key[1], kx + 60, ky, 320, 30, '#333333', 'left', 600);
       kx += 60 + 300;
     });
-    /* which file the float column was read from */
+    /* which file the float column was read from - and, if the score column was
+     * re-weighed on this screen, that it is NOT the official score */
     var note = d.floatCrdb
-      ? 'Float: CRDB daily file of ' + d.floatCrdb + (d.floatFrom && d.actFromFile ? ' · activeness: performance file of ' + d.floatFrom.at : '')
+      ? 'Float: CRDB daily file of ' + d.floatCrdb + (d.floatFrom && d.actFromFile ? ' \u00b7 activeness: performance file of ' + d.floatFrom.at : '')
       : d.floatFrom
       ? (d.actFromFile ? 'Float and activeness' : 'Float') + ': performance file of ' + d.floatFrom.at
       : 'Float: no performance file yet';
-    text(note, W - M, ky, 1000, 30, '#555555', 'right', 600);
-    return cv;
+    if (opts.reweighted) note = 'Scored by the weights chosen for this report, not the month\'s official weights. ' + note;
+    text(note, W - M, ky, W - 2 * M - 1100, 30, '#555555', 'right', 600);
+    return k.cv;
+  }
+
+  /*
+   * ================= THE SAME CARD, AS A MOVEMENT =================
+   *
+   * What changed since the file before this one. Both sides are photographs
+   * taken at a CRDB upload (crdb_snap, schema v41), never one photograph and
+   * one live count: a comparison of "then" against "a few minutes of work
+   * later" would show movement nobody made.
+   *
+   * Each cell carries the new figure big and the movement under it, tinted
+   * green when the number went the right way and red when it did not - and
+   * "no change" stays grey, because a flat day is information too.
+   *
+   * The score here is the one each file was signed off with, so the weights
+   * chosen on the report screen do NOT apply: a photograph keeps no record of
+   * how each KPI stood, only of the score it produced.
+   */
+  function scoreComparePng(d, opts) {
+    opts = opts || {};
+    var snaps = d.snaps || [];
+    if (snaps.length < 2) return null;
+    var now = snaps[0], was = snaps[1];
+    var items = scChosen(opts);
+    var M = 60, HEAD = 250, TH = 120, RH = 140, FOOT = 120;
+    var prev = {};
+    (was.officers || []).forEach(function (o) { prev[o.bdo] = o; });
+    var offs = (now.officers || []).slice().sort(function (a, b) {
+      var sa = a.score === null ? -1 : a.score, sb = b.score === null ? -1 : b.score;
+      if (sa !== sb) return sb - sa;
+      return String(a.name).localeCompare(String(b.name));
+    });
+    var H = HEAD + TH + RH * (offs.length + 1) + FOOT;
+    var cols = [{ k: 'bdo', label: ['BDO / BRANCH'], w: 400 }].concat(items.map(function (it) {
+      return { k: it.k, label: it.label, w: Math.max(it.w, 230) };
+    }));
+    var W = picCols(cols, M);
+    var k = picKit(W, H), g = k.g, text = k.text, font = k.font;
+    var byKey = {}; cols.forEach(function (c) { byKey[c.k] = c; });
+    var goodOf = {}; SC_ITEMS.forEach(function (it) { goodOf[it.k] = it.good; });
+
+    picHead(k, W, M, HEAD, 'WHAT MOVED SINCE THE LAST FILE',
+            now.dayText, 'Compared with the file of ' + was.dayText);
+
+    var y = HEAD;
+    g.fillStyle = '#e8ecf4'; g.fillRect(0, y, W, TH);
+    cols.forEach(function (c) {
+      var cx = c.k === 'bdo' ? c.x + 16 : c.x + c.w / 2;
+      var al = c.k === 'bdo' ? 'left' : 'center';
+      c.label.forEach(function (line, ix) {
+        var off = c.label.length > 1 ? (ix ? 20 : -20) : 0;
+        text(line, cx, y + TH / 2 + off, c.w - 16, 30, '#14213d', al, 800);
+      });
+    });
+    y += TH;
+
+    /* the value a column reads off a row, and how it is printed */
+    function valOf(o, key) {
+      if (!o) return null;
+      if (key === 'net') return (o.woken || 0) - (o.lost || 0);
+      if (key === 'visit') return o.visited;
+      if (key === 'accel') return o.accelDone;
+      if (key === 'score') return o.score === null || o.score === undefined ? null : o.score;
+      return o[key];
+    }
+    function showVal(key, v) {
+      if (v === null || v === undefined) return '-';
+      if (key === 'score') return v + '%';
+      return fmt(v);
+    }
+    function moveCell(c, yy, key, o, p, isTotal) {
+      if (!c) return;
+      var v = valOf(o, key), w = valOf(p, key);
+      var dv = (v === null || w === null) ? null : v - w;
+      var good = goodOf[key] || 'up';
+      var dir = dv === null || dv === 0 ? 0 : (good === 'down' ? (dv < 0 ? 1 : -1) : (dv > 0 ? 1 : -1));
+      var tint = isTotal ? null : (dir > 0 ? '#dcf5d3' : dir < 0 ? '#ffdcd6' : '#f1f3f6');
+      var ink = isTotal ? (dir > 0 ? '#9be27a' : dir < 0 ? '#ff9d92' : '#ffffff')
+                        : (dir > 0 ? '#1d6b1f' : dir < 0 ? '#a3271b' : '#444444');
+      if (tint) { g.fillStyle = tint; g.fillRect(c.x + 6, yy + 8, c.w - 12, RH - 16); }
+      text(showVal(key, v), c.x + c.w / 2, yy + RH / 2 - 16, c.w - 20, 54, isTotal ? '#ffffff' : '#111111', 'center', 800);
+      var small = dv === null ? (w === null ? 'new' : 'no figure')
+                : dv === 0 ? 'no change'
+                : (dv > 0 ? '+' : '\u2212') + showVal(key, Math.abs(dv));
+      text(small, c.x + c.w / 2, yy + RH / 2 + 40, c.w - 20, 30, ink, 'center', 800);
+    }
+    function rowOf(o, yy, isTotal) {
+      var p = isTotal ? was.totals : prev[o.bdo];
+      var c0 = cols[0];
+      if (isTotal) {
+        text('TOTAL', c0.x + 16, yy + RH / 2 - 18, c0.w - 24, 50, '#ffffff', 'left', 800);
+        text(offs.length + ' BDOs', c0.x + 16, yy + RH / 2 + 32, c0.w - 24, 28, '#c9d3e6', 'left', 600);
+      } else {
+        text(String(o.name).toUpperCase(), c0.x + 16, yy + RH / 2 - 18, c0.w - 24, 48, '#14213d', 'left', 800, 38);
+        text((o.branches || []).join(', ') || '-', c0.x + 16, yy + RH / 2 + 32, c0.w - 24, 30, '#555555', 'left', 600, 24);
+      }
+      items.forEach(function (it) { moveCell(byKey[it.k], yy, it.k, o, p, isTotal); });
+    }
+    offs.forEach(function (o, ix) {
+      g.fillStyle = ix % 2 ? '#f6f8fb' : '#ffffff'; g.fillRect(0, y, W, RH);
+      rowOf(o, y, false);
+      g.fillStyle = '#d5dbe6'; g.fillRect(M, y + RH - 2, W - 2 * M, 2);
+      y += RH;
+    });
+    if (now.totals) {
+      g.fillStyle = '#14213d'; g.fillRect(0, y, W, RH);
+      rowOf(now.totals, y, true);
+      y += RH;
+    }
+    var ky = y + FOOT / 2, kx = M;
+    text('Key:', kx, ky, 120, 30, '#333333', 'left', 700);
+    kx += 90;
+    [['#dcf5d3', 'moved the right way'], ['#ffdcd6', 'moved the wrong way'], ['#f1f3f6', 'no change']].forEach(function (key) {
+      g.fillStyle = key[0]; g.fillRect(kx, ky - 18, 44, 36);
+      g.strokeStyle = '#b8c0cc'; g.lineWidth = 2; g.strokeRect(kx, ky - 18, 44, 36);
+      text(key[1], kx + 60, ky, 400, 30, '#333333', 'left', 600);
+      kx += 60 + 380;
+    });
+    text('Both sides are the figures as they stood when that day\'s CRDB file was uploaded. The score is the one each file was signed off with.',
+         W - M, ky, W - 2 * M - 1500, 30, '#555555', 'right', 600);
+    return k.cv;
+  }
+
+  /*
+   * ===================== EVERY TILL, EVERY MONTH =====================
+   *
+   * The till is where the float actually leaves the bank, and a till that has
+   * gone quiet is the most important row on the page - so a till the office
+   * has registered is printed even when the file never mentions it, with its
+   * zeros and the last day it moved, tinted red. Ordered by what it served
+   * this month, biggest first.
+   */
+  function tillPng(d) {
+    var M = 60, HEAD = 250, TH = 120, RH = 120, FOOT = 120;
+    var rows = d.tills || [];
+    var H = HEAD + TH + RH * (rows.length + 1) + FOOT;
+    var cols = [
+      { k: 'pos', label: ['TILL (POS)'], w: 330 },
+      { k: 'bdo', label: ['HELD BY'], w: 380 },
+      { k: 'loc', label: ['WHERE IT SITS'], w: 420 },
+      { k: 'agents', label: ['AGENTS', 'SERVED'], w: 190 },
+      { k: 'mValue', label: ['FLOAT THIS MONTH', '(TZS)'], w: 360 },
+      { k: 'mVol', label: ['TXNS'], w: 180 },
+      { k: 'yValue', label: ['NEWEST DAY', '(TZS)'], w: 320 },
+      { k: 'days', label: ['DAYS', 'WORKED'], w: 190 }
+    ];
+    var W = picCols(cols, M);
+    var k = picKit(W, H), g = k.g, text = k.text, font = k.font;
+    var byKey = {}; cols.forEach(function (c) { byKey[c.k] = c; });
+
+    picHead(k, W, M, HEAD, 'TILL PERFORMANCE', d.monthName,
+            (d.lastText ? 'Bank file of ' + d.lastText + ' \u00b7 ' : '') + 'printed ' + d.generated);
+
+    var y = HEAD;
+    g.fillStyle = '#e8ecf4'; g.fillRect(0, y, W, TH);
+    cols.forEach(function (c) {
+      var left = (c.k === 'pos' || c.k === 'bdo' || c.k === 'loc');
+      var cx = left ? c.x + 16 : c.x + c.w / 2;
+      c.label.forEach(function (line, ix) {
+        var off = c.label.length > 1 ? (ix ? 20 : -20) : 0;
+        text(line, cx, y + TH / 2 + off, c.w - 16, 30, '#14213d', left ? 'left' : 'center', 800);
+      });
+    });
+    y += TH;
+
+    /* one size for both money columns, the largest that fits the widest figure */
+    var moneyPx = 52;
+    (function () {
+      var widest = Math.min(byKey['mValue'].w, byKey['yValue'].w) - 20;
+      var vals = rows.concat([d.totals]);
+      font(moneyPx, 800);
+      while (moneyPx > 26 && vals.some(function (o) {
+        return g.measureText(fmt(o.mValue)).width > widest || g.measureText(fmt(o.yValue)).width > widest;
+      })) { moneyPx -= 2; font(moneyPx, 800); }
+    })();
+    function cellNum(c, yy, big, small, fill, ink, px) {
+      if (fill) { g.fillStyle = fill; g.fillRect(c.x + 6, yy + 8, c.w - 12, RH - 16); }
+      text(big, c.x + c.w / 2, yy + RH / 2 - (small ? 14 : 0), c.w - 20, px || 50, ink || '#111111', 'center', 800);
+      if (small) text(small, c.x + c.w / 2, yy + RH / 2 + 34, c.w - 20, 26, ink || '#555555', 'center', 600);
+    }
+    rows.forEach(function (o, ix) {
+      var quiet = !o.mVol;
+      g.fillStyle = quiet ? '#fdecea' : (ix % 2 ? '#f6f8fb' : '#ffffff');
+      g.fillRect(0, y, W, RH);
+      text(String(o.pos), byKey['pos'].x + 16, y + RH / 2 - (o.label ? 14 : 0), byKey['pos'].w - 24, 46, '#14213d', 'left', 800, 26);
+      if (o.label) text(String(o.label), byKey['pos'].x + 16, y + RH / 2 + 34, byKey['pos'].w - 24, 26, '#555555', 'left', 600, 20);
+      text(o.bdoName || o.bdo || 'NOBODY', byKey['bdo'].x + 16, y + RH / 2, byKey['bdo'].w - 24, 40,
+           (o.bdoName || o.bdo) ? '#14213d' : '#a3271b', 'left', 700, 24);
+      text(o.location || '-', byKey['loc'].x + 16, y + RH / 2, byKey['loc'].w - 24, 34, '#444444', 'left', 600, 20);
+      cellNum(byKey['agents'], y, fmt(o.agents), '', null, quiet ? '#a3271b' : null);
+      cellNum(byKey['mValue'], y, fmt(o.mValue), '', null, quiet ? '#a3271b' : null, moneyPx);
+      cellNum(byKey['mVol'], y, fmt(o.mVol), '', null, quiet ? '#a3271b' : null);
+      cellNum(byKey['yValue'], y, fmt(o.yValue), o.yAgents ? fmt(o.yAgents) + ' agents' : '', null, null, moneyPx);
+      cellNum(byKey['days'], y, fmt(o.activeDays),
+          quiet ? (o.lastDay ? 'last ' + picDay(o.lastDay) : 'never') : '', null, quiet ? '#a3271b' : null);
+      g.fillStyle = '#d5dbe6'; g.fillRect(M, y + RH - 2, W - 2 * M, 2);
+      y += RH;
+    });
+    g.fillStyle = '#14213d'; g.fillRect(0, y, W, RH);
+    text('TOTAL', byKey['pos'].x + 16, y + RH / 2 - 14, byKey['pos'].w - 24, 46, '#ffffff', 'left', 800);
+    text(rows.length + ' tills' + (d.quiet ? ', ' + d.quiet + ' quiet' : ''), byKey['pos'].x + 16, y + RH / 2 + 34,
+         byKey['pos'].w - 24, 26, '#c9d3e6', 'left', 600);
+    cellNum(byKey['agents'], y, fmt(d.totals.agents), '', null, '#ffffff');
+    cellNum(byKey['mValue'], y, fmt(d.totals.mValue), '', null, '#ffffff', moneyPx);
+    cellNum(byKey['mVol'], y, fmt(d.totals.mVol), '', null, '#ffffff');
+    cellNum(byKey['yValue'], y, fmt(d.totals.yValue), d.totals.yAgents ? fmt(d.totals.yAgents) + ' agents' : '', null, '#ffffff', moneyPx);
+    cellNum(byKey['days'], y, '', '', null, '#ffffff');
+    y += RH;
+    var ky = y + FOOT / 2;
+    text('A till with no transaction this month is printed in red, with the last day it moved.', M, ky, W - 2 * M - 700, 30, '#555555', 'left', 600);
+    text('Month to date, from the bank\'s own daily file.', W - M, ky, 650, 30, '#555555', 'right', 600);
+    return k.cv;
+  }
+
+  /*
+   * ===================== TAKING A PICTURE OUT =====================
+   *
+   * A canvas leaves this app two ways. PNG is the one that matters - it goes
+   * straight into a WhatsApp group and needs nothing installed. PDF is for
+   * the file that gets printed or attached to a board paper, and it is drawn
+   * from the very same canvas, so the two can never disagree.
+   *
+   * The PDF library is fetched async like the spreadsheet one and the app is
+   * perfectly usable without it; if it has not landed, the man is told to
+   * take the PNG rather than left looking at a button that does nothing.
+   */
+  function pdfReady() {
+    if (window.jspdf && window.jspdf.jsPDF) return true;
+    toast(t('The PDF library has not arrived yet - take the PNG, or try again in a moment'), 'warn');
+    return false;
+  }
+  function canvasPng(cv, name) {
+    cv.toBlob(function (blob) {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = name + '.png';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    }, 'image/png');
+  }
+  function canvasPdf(cv, name) {
+    if (!pdfReady()) return;
+    /* A4, turned the way the picture is, and the picture fitted inside a small
+     * margin - a paper size everybody's printer already has */
+    var wide = cv.width >= cv.height * 1.1;
+    var pw = wide ? 842 : 595, ph = wide ? 595 : 842, m = 18;
+    var sw = pw - 2 * m, sh = sw * cv.height / cv.width;
+    if (sh > ph - 2 * m) { sh = ph - 2 * m; sw = sh * cv.width / cv.height; }
+    var pdf = new window.jspdf.jsPDF({ orientation: wide ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' });
+    pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', (pw - sw) / 2, (ph - sh) / 2, sw, sh);
+    pdf.save(name + '.pdf');
   }
   function scorecardXlsx(d) {
     var wb = XLSX.utils.book_new();
@@ -5770,47 +6569,18 @@
     }
     return wb;
   }
-  function scorecardDownload() {
-    if (!xlsxReady()) return;
-    var m = state._repMonth || state.openMonth || curMonth();
-    toast(t('Preparing the report...'), 'ok');
-    api('branch_scorecard', { qs: '&month=' + encodeURIComponent(m) }).then(function (d) {
-      if (!(d.officers || []).length) { toast(t('No BDO holds a branch yet - assign branches first.'), 'warn'); return; }
-      var cv = scorecardPng(d);
-      var base = 'BDO Performance Report - ' + d.monthName;
-      /* show it on the page too, so the OM sees what he is about to send */
-      var pv = elById('scPreview');
-      if (pv) pv.innerHTML = '<img alt="' + esc(t('BDO performance report')) + '" style="width:100%;height:auto;border:1px solid var(--line);border-radius:10px;margin-top:10px" src="' + cv.toDataURL('image/png') + '">';
-      cv.toBlob(function (blob) {
-        var a = document.createElement('a');
-        a.href = URL.createObjectURL(blob); a.download = base + '.png';
-        document.body.appendChild(a); a.click();
-        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
-        /* the workbook a moment later - two downloads in the same instant can be dropped */
-        setTimeout(function () {
-          if (!xlsxReady()) return;
-          XLSX.writeFile(scorecardXlsx(d), base + '.xlsx');
-          toast(t('Report downloaded'), 'ok');
-        }, 800);
-      }, 'image/png');
-    }).catch(function (e) { toast(e.message, 'err'); });
-  }
+
+  /* The month comes from the window's own month box - this panel used to
+   * carry a second one of its own, two month pickers on one screen (v2.5). */
   function reportPanelHtml() {
-    var m = state._repMonth || state.openMonth || curMonth();
     return '<div class="panel"><h2>' + svg('download') + t('Prepared reports') + '</h2>' +
       '<p class="note">' + t('The agent workbook, ready to send: totals against the network, the breakdown by branch, and every agent with his serving, visiting and activeness. Ordered by priority - the highest-earning agents first - without printing what any of them earns.') + '</p>' +
       '<div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap">' +
-      '<div class="field"><label>' + t('Month') + '</label><input id="repMonth" type="month" value="' + esc(m) + '"></div>' +
       '<button class="btn" data-action="repOverall">' + svg('download') + ' ' + t('Overall (all BDOs)') + '</button>' +
       '<div class="field"><label>' + t('One officer') + '</label><select id="repBdo"></select></div>' +
       '<button class="ghost" data-action="repOne">' + svg('download') + ' ' + t('That officer') + '</button>' +
       '<button class="ghost" data-action="repAll">' + svg('download') + ' ' + t('Every officer, one file each') + '</button>' +
       '</div>' +
-      /* the branch scorecard: one picture for the wall, one workbook behind it */
-      '<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">' +
-      '<p class="note" style="margin:0 0 8px">' + t('BDO performance by branch: a picture to share, and an Excel file with one sheet per BDO.') + '</p>' +
-      '<button class="btn" data-action="repScorecard">' + svg('download') + ' ' + t('BDO performance report (PNG + Excel)') + '</button>' +
-      '<div id="scPreview"></div></div>' +
       '</div>';
   }
   function reportBdosLoad() {
@@ -5849,7 +6619,6 @@
     }).join('');
 
     v.innerHTML =
-      (isManager() ? reportPanelHtml() : '') +
       '<h1 class="page-title">' + t('Database Upload') + '</h1>' +
       '<p class="page-sub">' + t('Every office file comes in here. Pick what kind it is - only the performance file scores anybody or raises a flag.') + '</p>' +
 
@@ -6486,9 +7255,6 @@
       '<div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px">' +
       '<div class="field"><label>' + t('Show') + '</label><select id="momxN" data-change="momxN">' + opts + '</select></div>' +
       '<div class="spacer"></div>' +
-      '<button class="ghost" data-action="momxAll">' + svg('download') + ' ' + t('All months') + '</button>' +
-      '<button class="ghost" data-action="momxEach">' + svg('download') + ' ' + t('Month by month') + '</button>' +
-      '<button class="ghost" data-action="momxOne">' + svg('download') + ' ' + t('One month, in full') + '</button>' +
       '</div><div id="momxBox"><div class="note">' + t('Loading') + '...</div></div></div>';
   }
   function momxLoad() {
@@ -6561,9 +7327,9 @@
     toast(d.months.length + ' ' + t('months exported'), 'ok');
   }
   /* the month on the picker below, in full: every KPI, not only the total */
-  function momxOne() {
+  function momxOne(month) {
     if (!xlsxReady()) return;
-    var m = state._fuelMonth || state.openMonth || curMonth();
+    var m = month || state._fuelMonth || state.openMonth || curMonth();
     toast(t('Building the sheet...'), 'ok');
     api('bdo_performance', { qs: '&month=' + encodeURIComponent(m) }).then(function (d) {
       if (!xlsxReady()) return;
@@ -7133,7 +7899,6 @@
 
         '<div class="toolbar">' +
         '<span class="note">' + t('Same month and station as the section above.') + '</span>' +
-        '<button class="ghost" data-action="cbDownload">' + svg('download') + ' ' + t('Download Excel') + '</button>' +
         '</div>' +
         '<p class="page-sub">' + svg('check') + ' ' +
         t('No double counting: an agent can hold only ONE credit per KPI per month, so a KPI already in the file is never added again when a BDO also ticked it. "From field" is only the work the file does not contain.') +
@@ -7316,11 +8081,6 @@
         '<div class="toolbar">' +
         '<div class="field"><label>' + t('Month') + '</label><input id="bdMonth" type="month" value="' + esc(m) + '"></div>' +
         '<button class="btn" data-action="bdLoad">' + t('Load') + '</button>' +
-        '<div class="spacer"></div>' +
-        '<button class="ghost" data-action="bdDownload">' + svg('download') + ' ' + t('Download Excel') + '</button>' +
-        '<button class="ghost" data-action="heNotServed">' + svg('download') + ' ' + t('High earners NOT served') + '</button>' +
-        '<button class="ghost" data-action="heXlsAll">' + svg('flame') + ' ' + t('High earners - Excel') + '</button>' +
-        '<button class="ghost" data-action="heDocAll">' + svg('flame') + ' ' + t('High earners - Word') + '</button>' +
         '</div>' +
         '<div class="grid cards" style="margin-bottom:12px">' +
         card('users', t('Agents in all rounds'), fmt(T.base), fmt(T.served) + ' ' + t('served so far')) +
@@ -7334,9 +8094,6 @@
         '<div class="tablewrap"><table><thead><tr><th>' + t('BDO') + '</th><th>' + t('Base') + '</th>' +
         '<th>' + t('Covered') + '</th><th>' + t('High earners served') + '</th><th>' + t('Still untouched') + '</th>' +
         '<th>' + t('Score') + '</th><th>' + t('Flags') + '</th></tr></thead><tbody>' + body + '</tbody></table></div></div>' +
-        /* the date-range officer report - it was stranded in the target-setting
-         * screen, which is not where anybody looks for a report */
-        rangeReportPanel() +
         '<div class="panel"><h2>' + svg('percent') + t('Top performing - weighted score') + '</h2>' +
         weightedBoard(wrk) + '</div>' +
         reportDaysPanel(dr, m) +
@@ -7394,9 +8151,6 @@
       v.innerHTML =
         '<div class="row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">' +
         '<button class="ghost" data-action="bdBack">&larr; ' + t('All BDOs') + '</button>' +
-        '<div class="spacer"></div>' +
-        '<button class="ghost" data-action="heXlsOne" data-bdo="' + esc(d.bdo) + '">' + svg('download') + ' ' + t('His high earners - Excel') + '</button>' +
-        '<button class="ghost" data-action="heDocOne" data-bdo="' + esc(d.bdo) + '">' + svg('download') + ' ' + t('His high earners - Word') + '</button>' +
         '</div>' +
         '<h1 class="page-title">' + esc(d.name) + '</h1>' +
         '<p class="page-sub">' + esc(d.month) + ' · ' + esc(d.bdo) +
@@ -7705,8 +8459,8 @@
    * which Word opens and formats natively: no library, no server round trip,
    * and it prints the way it looks.
    */
-  function heReport(bdo, fmtKind) {
-    var m = state._bdMonth || state.openMonth || curMonth();
+  function heReport(bdo, fmtKind, month) {
+    var m = month || state._bdMonth || state.openMonth || curMonth();
     var qs = '&month=' + m + (bdo ? '&bdo=' + encodeURIComponent(bdo) : '');
     toast(t('Building the report...'), 'ok');
     api('he_report', { qs: qs }).then(function (d) {
@@ -7954,8 +8708,7 @@
         '<h1 class="page-title">' + t('Flags') + '</h1>' +
         '<p class="page-sub">' + t('Every BDO live mark cross-checked against the uploaded performance file. Matched = both agree, Mismatch = the file said NOT.') + '</p>' +
         '<div class="toolbar"><div class="field"><label>' + t('Month') + '</label><input id="flMonth" type="month" value="' + esc(m) + '"></div>' +
-        '<button class="btn" data-action="flLoad">' + t('Load') + '</button>' +
-        '<button class="ghost" data-action="flDownload">' + svg('download') + ' ' + t('Download Excel - one sheet per BDO') + '</button></div>' +
+        '<button class="btn" data-action="flLoad">' + t('Load') + '</button></div>' +
         '<div class="panel"><h2>' + svg('percent') + t('Per BDO x KPI') + ' &mdash; ' + t('matched vs mismatch') + '</h2>' +
         '<p class="note">' + t('Green = matched, red = mismatch. Bigger red = more suspicious claims.') + '</p>' +
         '<div class="tablewrap"><table><thead><tr><th>BDO</th><th>Served</th><th>Visit</th><th>APK</th><th>Active</th><th>' + t('Matched') + '</th><th>' + t('Flagged') + '</th>' + (canClear ? '<th></th>' : '') + '</tr></thead><tbody>' + gridRows + '</tbody></table></div>' +
@@ -8504,7 +9257,7 @@
    * settles, so nobody taps twice wondering whether it registered. */
   var NO_SPIN = { tab: 1, closeModal: 1, toggleTheme: 1, themePick: 1, palSet: 1, toggleLang: 1,
                   togglePw: 1, backToLogin: 1, agentClear: 1, flClear: 1,
-                  baseBand: 1, kpiMark: 1, reveal: 1 };
+                  baseBand: 1, kpiMark: 1, reveal: 1, dlTab: 1, dlMode: 1 };
   function spinWhileBusy(node) {
     if (!node || node.tagName !== 'BUTTON' || node.classList.contains('loading')) return;
     var before = netCount;
@@ -8592,7 +9345,6 @@
     if (a === 'closeModal') { closeModal(); return; }
     if (a === 'dashLoad') { state.month = elById('dashMonth').value; renderTab(); return; }
     if (a === 'liveLoad') { liveTodayLoad(); return; }
-    if (a === 'agentsExport') { agentsExportAll(); return; }
     if (a === 'flagAnswer') {
       var fid = node.getAttribute('data-id'), fr = node.getAttribute('data-r');
       if (fr === 'CONFIRMED') {
@@ -8652,7 +9404,6 @@
       }).catch(function (e) { toast(e.message, 'err'); });
       return;
     }
-    if (a === 'raceExcel') { raceExcel(); return; }
     if (a === 'raceList') {
       state._raceList = node.getAttribute('data-v');
       var rb = elById('raceBox');
@@ -8667,7 +9418,6 @@
       return;
     }
     if (a === 'fuTab') { state._fuTab = node.getAttribute('data-t'); var fb = elById('fuBox'); if (fb && state._fu) fb.innerHTML = followupHtml(state._fu); return; }
-    if (a === 'fuExport') { followupExport(); return; }
     if (a === 'baseScope') { state._baseNew = node.getAttribute('data-v'); renderTab(); return; }
     if (a === 'baseClear') {
       state._baseBand = ''; state._baseKpi = ''; state._baseSearch = '';
@@ -8676,7 +9426,6 @@
       renderTab(); return;
     }
     if (a === 'myFlagTab') { state._myFlagKpi = node.getAttribute('data-kpi'); renderTab(); return; }
-    if (a === 'cbDownload') { cbDownload(); return; }
     if (a === 'brSave') { brSave(); return; }
     if (a === 'filingRepair') {
       api('filing_repair', { body: {} })
@@ -8687,8 +9436,6 @@
     if (a === 'bdOpen') { state._bdOpen = node.getAttribute('data-bdo'); renderTab(); return; }
     if (a === 'bdBack') { state._bdOpen = null; renderTab(); return; }
     if (a === 'bdLoad') { state._bdMonth = elById('bdMonth').value; state._bdOpen = null; renderTab(); return; }
-    if (a === 'bdDownload') { bdosDownload(); return; }
-    if (a === 'heNotServed') { heNotServedAsk(); return; }
     if (a === 'heNsGo') { heNsGo(); return; }
     if (a === 'heNsBand') {
       var hmn = elById('heMin'), hmx = elById('heMax');
@@ -8696,16 +9443,11 @@
       if (hmx) hmx.value = node.getAttribute('data-max') || '';
       return;
     }
-    if (a === 'repOverall') { state._repMonth = elById('repMonth') ? elById('repMonth').value : ''; agentReportDownload(''); return; }
-    if (a === 'repOne') { state._repMonth = elById('repMonth') ? elById('repMonth').value : ''; agentReportDownload(elById('repBdo') ? elById('repBdo').value : ''); return; }
-    if (a === 'repAll') { state._repMonth = elById('repMonth') ? elById('repMonth').value : ''; reportAll(); return; }
-    if (a === 'repScorecard') { state._repMonth = elById('repMonth') ? elById('repMonth').value : ''; scorecardDownload(); return; }
+    if (a === 'repOverall') { state._repMonth = dlMonth(); agentReportDownload(''); return; }
+    if (a === 'repOne') { state._repMonth = dlMonth(); agentReportDownload(elById('repBdo') ? elById('repBdo').value : ''); return; }
+    if (a === 'repAll') { state._repMonth = dlMonth(); reportAll(); return; }
     if (a === 'brLoad') { branchLoad(); return; }
     if (a === 'baseDiag') { baseDiagLoad(); return; }
-    if (a === 'heXlsAll') { heReport('', 'excel'); return; }
-    if (a === 'heDocAll') { heReport('', 'word'); return; }
-    if (a === 'heXlsOne') { heReport(node.getAttribute('data-bdo'), 'excel'); return; }
-    if (a === 'heDocOne') { heReport(node.getAttribute('data-bdo'), 'word'); return; }
     if (a === 'orSave') { officerRulesSave(node.getAttribute('data-bdo')); return; }
     if (a === 'bdList') { bdoListXls(node.getAttribute('data-w')); return; }
     if (a === 'kcSave') { kpiSetupSave(); return; }
@@ -8713,7 +9455,6 @@
     if (a === 'kxAdd') { kpiAddCustom(); return; }
     if (a === 'kxDel') { kpiDelCustom(parseInt(node.getAttribute('data-i'), 10)); return; }
     if (a === 'flLoad') { state._flagsMonth = elById('flMonth').value; renderTab(); return; }
-    if (a === 'flDownload') { flagsDownload(); return; }
     if (a === 'flClear') {
       ['flSearch','flBdo','flKpi','flStatus'].forEach(function (id) { var el = elById(id); if (el) el.value = ''; });
       flApply(); return;
@@ -8731,7 +9472,6 @@
       liveTodayLoad();
       return;
     }
-    if (a === 'liveDownload') { liveDownload(); return; }
     if (a === 'agentClear') { state._agentSearch = ''; state.agentPage = 1; var si = elById('agentSearch'); if (si) si.value = ''; agentsBodyLoad(); return; }
     if (a === 'prevPage') { state.agentPage = Math.max(1, (state.agentPage || 1) - 1); agentsBodyLoad(); return; }
     if (a === 'nextPage') { state.agentPage = (state.agentPage || 1) + 1; agentsBodyLoad(); return; }
@@ -8910,8 +9650,29 @@
     if (a === 'locQuick') { locQuickSave(node.getAttribute('data-id')); return; }
     if (a === 'crdbMonth') { state._crdbMonth = node.getAttribute('data-v'); crdbLoad(state._crdbMonth); return; }
     if (a === 'crdbTab') { state._crdbTab = node.getAttribute('data-v'); state._crdbQ = ''; crdbPaint(); return; }
-    if (a === 'crdbExcel') { crdbExcel(); return; }
-    if (a === 'crdbZip') { crdbZip(); return; }
+    if (a === 'dlTab') {
+      state._dlTab = node.getAttribute('data-v');
+      /* the panel below is repainted, so the chips must move with it */
+      Array.prototype.forEach.call(document.querySelectorAll('[data-action="dlTab"]'), function (b) {
+        b.classList.toggle('active', b.getAttribute('data-v') === state._dlTab);
+      });
+      dlPaint(); return;
+    }
+    if (a === 'dlMode') { state._dlMode = node.getAttribute('data-v'); state._dlCols = dlCols(); state._dlW = dlWeights(); dlPaint(); return; }
+    if (a === 'dlPic') { dlPic(node.getAttribute('data-v')); return; }
+    if (a === 'dlTill') { dlTill(node.getAttribute('data-v')); return; }
+    if (a === 'dlGo') {
+      var dlI = dlItem(node.getAttribute('data-k'));
+      if (!dlI) return;
+      var dlP = { month: dlMonth() }, dlRow = node.closest ? node.closest('.dl-row') : null;
+      if (dlRow) {
+        var dlB = dlRow.querySelector('.dlBdo'); if (dlB) dlP.bdo = dlB.value;
+        var dlS = dlRow.querySelector('.dlSweep'); if (dlS) dlP.sweep = dlS.value;
+        var dlD = dlRow.querySelector('.dlDate'); if (dlD) dlP.date = dlD.value;
+      }
+      dlI.run(dlP);
+      return;
+    }
     if (a === 'crdbTillEdit') { crdbTillModal(node.getAttribute('data-v')); return; }
     if (a === 'crdbTillSave') { crdbTillSave(node.getAttribute('data-v'), false); return; }
     if (a === 'crdbTillRemove') { crdbTillSave(node.getAttribute('data-v'), true); return; }
@@ -8923,7 +9684,6 @@
       return;
     }
     if (a === 'unservedMonth') { state._unsMonth = node.getAttribute('data-v'); unservedLoad(state._unsMonth); return; }
-    if (a === 'unservedExcel') { unservedExcel(); return; }
     if (a === 'unservedErase') {
       var um = node.getAttribute('data-v');
       if (!window.confirm(t('Remove the unserved list for') + ' ' + monthText(um) + '? ' + t('Every BDO stops seeing it.'))) return;
@@ -8934,7 +9694,6 @@
     if (a === 'setLoc') { setLocModal(node.getAttribute('data-id'), node.getAttribute('data-name'), node.getAttribute('data-loc')); return; }
     if (a === 'setLocGo') { api('agent_location_set', { body: { agentId: Number(node.getAttribute('data-id')), location: elById('locInput').value } }).then(function (r) { closeModal(); toast(r.changed ? t('Location saved') : t('No change - that is already the location'), 'ok'); if (r.changed) renderTab(); }).catch(function (e2) { toast(e2.message, 'err'); }); return; }
     if (a === 'togglePw') { var pi = elById(node.getAttribute('data-for')); if (pi) pi.type = pi.type === 'password' ? 'text' : 'password'; return; }
-    if (a === 'locExport') { locExport(); return; }
     if (a === 'drSave') { drSave(); return; }
     if (a === 'shortage') { shortageModal(); return; }
     if (a === 'shortageSave') { shortageSave(); return; }
@@ -9114,11 +9873,7 @@
     if (a === 'swCancel') { sweepCancel(); return; }
     if (a === 'swCreate') { sweepCreate(); return; }
     if (a === 'swClose') { sweepClose(node.getAttribute('data-id')); return; }
-    if (a === 'swExport') { sweepExport(node.getAttribute('data-id')); return; }
     if (a === 'fuelPrint') { fuelPrint(); return; }
-    if (a === 'momxAll') { momxAll(); return; }
-    if (a === 'momxEach') { momxEach(); return; }
-    if (a === 'momxOne') { momxOne(); return; }
     if (a === 'fuelMonthLoad') { fuelMonthLoad(); return; }
     if (a === 'actRecruit') { actRecruit(); return; }
     if (a === 'actTab') { state._actTab = node.getAttribute('data-t'); elById('actBox').innerHTML = activenessHtml(state._act); return; }
@@ -9189,6 +9944,21 @@
       return;
     }
     if (n && n.getAttribute && n.getAttribute('data-change') === 'momxN') { state._momxMonths = Number(n.value) || 12; momxLoad(); return; }
+    /* the Downloads window: one month for the tab, and the item picker */
+    if (n && n.getAttribute && n.getAttribute('data-change') === 'dlMonth') {
+      state._dlMonth = n.value; state._dlCard = null; dlPaint(); return;
+    }
+    if (n && n.classList && n.classList.contains('dlCol')) {
+      state._dlCols = dlCols();
+      if (n.parentNode && n.parentNode.classList) n.parentNode.classList.toggle('on', n.checked);
+      return;
+    }
+    if (n && n.classList && n.classList.contains('dlW')) {
+      state._dlWTouched = true; state._dlW = dlWeights();
+      var dlN = elById('dlNote');
+      if (dlN) dlN.innerHTML = dlPicsNote();
+      return;
+    }
     if (n && n.getAttribute && n.getAttribute('data-change') === 'swPick') { sweepAdminLoad(n.value); return; }
     if (n && n.getAttribute && n.getAttribute('data-change') === 'wkPick') { state._weekId = n.value; weekBodyLoad(); return; }
     if (n && n.getAttribute && n.getAttribute('data-change') === 'wkBdoPick') { state._wkBdo = n.value; weekBodyLoad(); return; }

@@ -1429,3 +1429,40 @@ tr.loc-done td{background:rgba(143,209,79,.08)}
 /* yesterday by branch (v2.2): the agents served for the first time this month */
 .crdb-new{font-size:12px;margin-top:4px;line-height:1.35}
 .crdb-new .pill{padding:1px 7px;font-size:10px}
+
+/* ---- 11. THE DOWNLOADS WINDOW (v2.5) ---------------------------------
+ * Twenty-seven download buttons lived on eleven screens; they live here now.
+ * A row is a file you can have: what it is on the left, whatever it needs to
+ * know in the middle, one button on the right. Nothing in this window is a
+ * table of data, so nothing in it needs to look like one. */
+.dl-list{display:flex;flex-direction:column;gap:var(--s2)}
+.dl-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3);
+  padding:var(--s3) var(--s4);border:1px solid var(--line);border-radius:12px;
+  background:var(--panel2)}
+.dl-row .dl-what{flex:1 1 240px;min-width:0}
+.dl-row .dl-what b{display:block;font-size:14px;line-height:1.3}
+.dl-row .dl-what .note{margin:2px 0 0;font-size:12px}
+.dl-row select,.dl-row input{min-height:var(--tap);max-width:210px;
+  border:1px solid var(--line);border-radius:10px;background:var(--panel);
+  color:var(--ink);padding:0 10px;font-size:16px}
+.dl-row button{flex:0 0 auto;min-height:var(--tap)}
+/* the item picker: one tap to put a column on the picture, one box for the
+ * weight it carries in the score */
+.dl-pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(228px,1fr));gap:var(--s2)}
+.dl-item{display:flex;align-items:center;gap:var(--s2);min-height:var(--tap);
+  padding:10px var(--s3);border:1px solid var(--line);border-radius:12px;
+  background:var(--panel2);cursor:pointer;transition:border-color .16s var(--ease)}
+.dl-item.on{border-color:var(--fire2)}
+.dl-item:hover{border-color:var(--fire)}
+.dl-item input[type=checkbox]{width:18px;height:18px;flex:none;accent-color:var(--fire)}
+.dl-item .dl-name{flex:1;min-width:0;font-size:13px;font-weight:700}
+.dl-item input[type=number]{width:62px;min-height:34px;text-align:center;font-size:15px;
+  border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+.dl-item .dl-pc{font-style:normal;font-size:11px;color:var(--muted);flex:none}
+.dl-prev{display:block;width:100%;height:auto;margin-top:var(--s3);
+  border:1px solid var(--line);border-radius:10px}
+
+/* ---- 12. A MESSAGE WITH LINES IN IT (v2.5) ---------------------------
+ * The daily CRDB message is a bulleted list in Swahili now. Without this the
+ * browser folds every bullet onto one line and the message reads as a wall. */
+.msg-body{white-space:pre-wrap}

@@ -514,6 +514,64 @@ function upgrade_schema($pdo) {
     schema_v40_apply($pdo);
     $pdo->prepare('UPDATE app_settings SET value = "40" WHERE name = "schema_version"')->execute();
   }
+  if ($ver < 41) {
+    schema_v41_apply($pdo);
+    $pdo->prepare('UPDATE app_settings SET value = "41" WHERE name = "schema_version"')->execute();
+  }
+}
+
+/*
+ * v41: A PHOTOGRAPH AT EVERY UPLOAD, ROOM FOR A PROPER MESSAGE, AND THE
+ * BANK'S FILE AS A PERMISSION OF ITS OWN.
+ *
+ * crdb_snap holds the scorecard as it stood the moment a CRDB daily file was
+ * uploaded: one row per officer per report day, plus the office line
+ * (bdo = ''). The ticks this app keeps are a LIVE picture - agent_month_kpi
+ * says "he was served this month", never "he had not been served yet last
+ * Tuesday" - so without a photograph there is nothing for a comparison
+ * report to compare against. From the first upload after this release, the
+ * comparison says exactly what moved since the file before it.
+ *
+ * messages.body was VARCHAR(500): one tight paragraph. The daily CRDB
+ * message is a bulleted Swahili list now and needs the room. TEXT changes
+ * nothing for the short messages people type by hand.
+ *
+ * And 'crdb' becomes a module in Access Control. The office roles (MD, OM,
+ * super admin) could always open the bank's file - the MD included - but it
+ * could not be GRANTED to anyone else without making him a manager, and
+ * nowhere did it say in one place who holds it. Now it is a tick like any
+ * other, and the MD's is on by default.
+ */
+function schema_v41_apply($pdo) {
+  $pdo->exec('CREATE TABLE IF NOT EXISTS crdb_snap (
+    day DATE NOT NULL,
+    bdo VARCHAR(64) NOT NULL,
+    month CHAR(7) NOT NULL DEFAULT "",
+    name VARCHAR(128) NOT NULL DEFAULT "",
+    branches VARCHAR(255) NOT NULL DEFAULT "",
+    agents INT NOT NULL DEFAULT 0,
+    served INT NOT NULL DEFAULT 0,
+    visited INT NOT NULL DEFAULT 0,
+    apk INT NOT NULL DEFAULT 0,
+    flt BIGINT NOT NULL DEFAULT 0,
+    accel_target INT NOT NULL DEFAULT 0,
+    accel_done INT NOT NULL DEFAULT 0,
+    woken INT NOT NULL DEFAULT 0,
+    lost INT NOT NULL DEFAULT 0,
+    active_now INT NOT NULL DEFAULT 0,
+    inactive_now INT NOT NULL DEFAULT 0,
+    score INT NULL,
+    at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (day, bdo),
+    KEY k_snap_month (month, day)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+  /* a long message is no longer truncated into nonsense */
+  try { $pdo->exec('ALTER TABLE messages MODIFY body TEXT NOT NULL'); } catch (Exception $e) { /* already wide */ }
+  /* the bank's file as a grantable module - nobody loses access by this */
+  $ins = $pdo->prepare('INSERT IGNORE INTO permissions (role, module, v, e, d) VALUES (?,?,?,?,?)');
+  foreach (array('om' => array(1, 1, 0), 'md' => array(1, 0, 0), 'bdo' => array(1, 0, 0)) as $role => $l) {
+    try { $ins->execute(array($role, 'crdb', $l[0], $l[1], $l[2])); } catch (Exception $e) { /* role gone */ }
+  }
 }
 
 /*
@@ -1545,6 +1603,8 @@ function seed($pdo) {
     'targets'    => array('om'=>array(1,1,0), 'md'=>array(1,0,0), 'bdo'=>array(0,0,0)),
     'commission' => array('om'=>array(1,1,0), 'md'=>array(1,0,0), 'bdo'=>array(0,0,0)),
     'reports'    => array('om'=>array(1,1,0), 'md'=>array(1,0,0), 'bdo'=>array(1,0,0)),
+    /* the bank's daily servicing file: the MD reads it, the OM uploads it */
+    'crdb'       => array('om'=>array(1,1,0), 'md'=>array(1,0,0), 'bdo'=>array(1,0,0)),
     'admin'      => array('om'=>array(0,0,0), 'md'=>array(0,0,0), 'bdo'=>array(0,0,0)),
   );
   $pins = $pdo->prepare('INSERT IGNORE INTO permissions (role, module, v, e, d) VALUES (?,?,?,?,?)');

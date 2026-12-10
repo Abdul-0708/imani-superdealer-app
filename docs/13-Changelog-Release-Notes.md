@@ -5,6 +5,56 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.5.0 — 2026-12-10 · One window for every file, and the bank's day in Swahili
+
+### Downloads: the only place anything leaves the app
+- A new **Downloads** section (bottom bar: *Files*) holds **every** download in the system - 21 entries
+  plus the prepared-report and date-range panels - in three tabs: **Reports to send** (the pictures),
+  **Agents and lists**, **Officers and months**.
+- Each entry says what the file is, what is in it, and asks for whatever it needs - month, officer,
+  day, sweep - right there. One month box serves the whole tab, so nothing depends on which screen you
+  opened first.
+- Every download button elsewhere is gone: the live board, Unserved, CRDB Daily, Txn Acceleration,
+  Agents, the sweep, Targets, Performance, the officer window, the flags board and Upload now show
+  their table and nothing else. A man looking for a file has one place to look.
+- Each entry is shown only to whoever the server would let have it, so nobody sees a button that
+  answers 403.
+
+### The BDO performance picture: two reports, and your own columns
+- **The report as it stands** - the picture as before - or **What moved since the last bank file**:
+  the newest CRDB upload against the one before it, every column with its movement (+11, -2, *no
+  change*), green where it went the right way and red where it did not, with an office total.
+- **What goes on the picture**: tick the columns you want (agents, served, float, visits, APK updated,
+  acceleration, woken, lost, net active, score) - the picture is built to fit exactly what you chose.
+- **A weight per item**: the boxes start at the month's own weights; change one and the SCORE column is
+  recomputed **for that picture only**, with a line on the picture saying so. No real score and no
+  month's official weights are touched.
+- Every picture report now downloads as **PNG or PDF** (A4, turned the way the picture is), or shows
+  itself in the window first.
+- The comparison needs two CRDB uploads after this release: each upload now photographs the scorecard
+  (schema **v41**, table `crdb_snap`, one small row per officer per upload).
+
+### Till performance, any time
+- **Till performance** (picture or PDF): every till in the bank's file - who holds it, where it sits,
+  agents served, float and txns this month, the newest day and how many days it worked - with the
+  tills that have gone quiet in red, and a total that counts them.
+
+### The CRDB daily message, in Swahili and in bullets
+- The message each BDO gets after an upload is now **Swahili, in bullets**, one line per fact:
+  yesterday's served agents and value, the branches, the new agents this month, the month so far, and
+  how many of his agents are still unserved.
+- A second message goes to **every BDO** naming the agents served for the first time, branch by branch,
+  with the officer who holds each branch - so an agent nobody had reached is known to the whole team.
+- Messages keep their line breaks on screen now, so a bulleted message reads as bullets.
+
+### CRDB Daily is the MD's too
+- **CRDB Daily** is a module of its own in Access Control (MD and OM see it; the OM uploads), so the
+  bank's daily file can be given to or taken from a role without touching anything else.
+
+Schema **v41** (applied automatically). APP_VERSION 2.5.0, assets v124.
+
+---
+
 ## v2.4.0 — 2026-12-07 · Every BDO's served and not-served workbooks, zipped
 
 - Straight after each CRDB upload, the app downloads **CRDB BDO files <date>.zip**; the **BDO files
