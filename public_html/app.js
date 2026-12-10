@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.5.0';
+  var APP_VERSION = '2.6.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -729,6 +729,14 @@
     'Who ticked an agent into his withdraw target today, and whether the file has confirmed it.':
       'Nani aliweka alama kwa wakala aliyefikia lengo lake la withdraw leo, na kama faili limethibitisha.',
     'The same list for the whole month, per officer.': 'Orodha hiyo hiyo kwa mwezi wote, kwa kila ofisa.',
+    /* the two office workbooks (v2.6) */
+    'Agent withdraw progress, by BDO': 'Maendeleo ya withdraw ya wakala, kwa BDO',
+    'Every agent with a withdraw target: what he was given, what he has done, what is left, his bonus and the share finished - with a bar down the last column.':
+      'Kila wakala aliyepewa lengo la withdraw: alipewa kiasi gani, amefanya kiasi gani, kimebaki kiasi gani, bonasi yake na asilimia aliyofikia - pamoja na mstari wa rangi kwenye safu ya mwisho.',
+    'Inactive and at-risk agents, by BDO': 'Wakala walioacha kufanya kazi na walio hatarini, kwa BDO',
+    'Everyone who has gone inactive, and everyone still active who will have been 30 days without a transaction by the end of the month. One sheet for the office, then one per officer.':
+      'Kila aliyeacha kufanya kazi, na kila anayeendelea lakini ifikapo mwisho wa mwezi atakuwa amekaa siku 30 bila muamala. Jedwali moja la ofisi, kisha moja kwa kila ofisa.',
+    'No withdraw targets yet this month': 'Hakuna malengo ya withdraw mwezi huu bado',
     'Follow-up list of one officer': 'Orodha ya ufuatiliaji ya ofisa mmoja',
     'What he lost, what he has not visited and what is still short of its withdraw target.':
       'Aliowapoteza, ambao hajawatembelea, na ambao hawajafikia lengo la withdraw.',
@@ -2011,25 +2019,21 @@
                'Agent': m.agent, 'Acc': m.acc, 'Branch': m.branch, 'SA Station': m.station,
                'Location': m.physical_location, 'Proof': m.hasProof ? 'YES' : '' };
     });
-    if (!xlsxReady()) return;
-    var wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Live work');
+    var when = (d.dateFrom && d.dateTo && d.dateFrom !== d.dateTo) ? d.dateFrom + ' to ' + d.dateTo : (d.date || '');
+    var sheets = [xlAuto('Live work', rows, { title: 'THE DAY AS IT HAPPENED', sub: when })];
     if ((d.perBdo || []).length) {
-      if (!xlsxReady()) return;
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(d.perBdo.map(function (b) {
+      sheets.push(xlAuto('Per BDO', d.perBdo.map(function (b) {
         return { 'BDO': b.name, 'Served': b.served, 'Visit': b.visit, 'APK': b.apk, 'Activeness': b.active, 'Total': b.total };
-      })), 'Per BDO');
+      }), { title: 'EACH OFFICER\'S TICKS', sub: when }));
     }
     if ((d.recruits || []).length) {
-      if (!xlsxReady()) return;
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(d.recruits.map(function (r) {
+      sheets.push(xlAuto('New agent forms', d.recruits.map(function (r) {
         return { 'Time': r.time, 'BDO': r.bdoName, 'Agent': r.name, 'Branch': r.branch, 'Bank champion': r.champion, 'Stage': r.stage };
-      })), 'New agent forms');
+      }), { title: 'NEW AGENT FORMS', sub: when }));
     }
     var winTag = (d.from || '0000').replace(':', '') + '-' + (d.to || '2359').replace(':', '');
     var span = (d.dateFrom && d.dateTo && d.dateFrom !== d.dateTo) ? d.dateFrom + '_to_' + d.dateTo : d.date;
-    if (!xlsxReady()) return;
-    XLSX.writeFile(wb, 'live_work_' + span + '_' + winTag + '.xlsx');
+    xlSave('live_work_' + span + '_' + winTag, sheets);
     toast(rows.length + ' ' + t('ticks exported'), 'ok');
   }
   /*
@@ -2813,6 +2817,17 @@
       note: 'The same list for the whole month, per officer.',
       ok: function () { return isManager() || can('mybase', 'v'); },
       run: function () { api('accel_race').then(function (d) { state._race = d; state._raceList = 'month'; raceExcel(); }); } },
+    /* the two the office used to build by hand every month (v2.6) */
+    { k: 'accel_sheet', g: 'lists', needs: ['month'], fmt: 'Excel',
+      label: 'Agent withdraw progress, by BDO',
+      note: 'Every agent with a withdraw target: what he was given, what he has done, what is left, his bonus and the share finished - with a bar down the last column.',
+      ok: function () { return dlOfficerView(); },
+      run: function (p) { return api('accel_sheet', { qs: '&month=' + encodeURIComponent(p.month) }).then(accelXlsx); } },
+    { k: 'inactive_sheet', g: 'lists', needs: ['month'], fmt: 'Excel',
+      label: 'Inactive and at-risk agents, by BDO',
+      note: 'Everyone who has gone inactive, and everyone still active who will have been 30 days without a transaction by the end of the month. One sheet for the office, then one per officer.',
+      ok: function () { return dlOfficerView(); },
+      run: function (p) { return api('inactive_sheet', { qs: '&month=' + encodeURIComponent(p.month) }).then(inactiveXlsx); } },
     { k: 'sweep', g: 'lists', needs: ['sweep'], fmt: 'Excel',
       label: 'An activeness sweep',
       note: 'Every agent in the chosen sweep with the answer his officer brought back.',
@@ -3140,8 +3155,8 @@
       var ws = dlWeights();
       state._dlW = ws;
       if (kind === 'xlsx') {
-        if (!xlsxReady()) return;
-        XLSX.writeFile(scorecardXlsx(d), 'BDO Performance Report - ' + d.monthName + '.xlsx');
+        /* no library to wait for any more: the app writes the workbook itself */
+        xlSave('BDO Performance Report - ' + d.monthName, scorecardXlsx(d));
         toast(t('Report downloaded'), 'ok');
         return;
       }
@@ -3426,24 +3441,32 @@
     for (var i = 0; i < u8.length; i++) crc = CRC_T[(crc ^ u8[i]) & 0xFF] ^ (crc >>> 8);
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
-  function zipStore(files) {
+  /* The same zip, with the parts deflated where the browser can deflate them.
+   * f.data is the plain bytes (the crc and the size are its own), f.comp the
+   * deflated ones; a part with no comp goes in stored. */
+  function zipWrite(files) {
     var enc = new TextEncoder(), parts = [], central = [], off = 0, now = new Date();
     var dTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
     var dDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
     files.forEach(function (f) {
-      var name = enc.encode(f.name), data = f.data instanceof Uint8Array ? f.data : new Uint8Array(f.data), crc = crc32(data);
+      var name = enc.encode(f.name), raw = f.data instanceof Uint8Array ? f.data : new Uint8Array(f.data);
+      var comp = f.comp && f.comp.length < raw.length ? f.comp : null;
+      var body = comp || raw, method = comp ? 8 : 0, crc = crc32(raw);
       var h = new DataView(new ArrayBuffer(30));
-      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true);
+      h.setUint16(8, method, true);
       h.setUint16(10, dTime, true); h.setUint16(12, dDate, true); h.setUint32(14, crc, true);
-      h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
-      parts.push(new Uint8Array(h.buffer), name, data);
+      h.setUint32(18, body.length, true); h.setUint32(22, raw.length, true);
+      h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
+      parts.push(new Uint8Array(h.buffer), name, body);
       var c = new DataView(new ArrayBuffer(46));
-      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true);
+      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true);
+      c.setUint16(8, 0x0800, true); c.setUint16(10, method, true);
       c.setUint16(12, dTime, true); c.setUint16(14, dDate, true); c.setUint32(16, crc, true);
-      c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, name.length, true);
+      c.setUint32(20, body.length, true); c.setUint32(24, raw.length, true); c.setUint16(28, name.length, true);
       c.setUint32(42, off, true);
       central.push(new Uint8Array(c.buffer), name);
-      off += 30 + name.length + data.length;
+      off += 30 + name.length + body.length;
     });
     var cSize = central.reduce(function (s, p) { return s + p.length; }, 0);
     var e = new DataView(new ArrayBuffer(22));
@@ -3454,21 +3477,515 @@
     all.forEach(function (p) { out.set(p, at); at += p.length; });
     return out;
   }
+  /* the plain, stored zip - what the BDO folders have always been */
+  function zipStore(files) { return zipWrite(files); }
+
   /* a file name Windows will take: no \ / : * ? " < > | */
   function safeName(s) { return String(s || '').replace(/[\\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 60) || 'file'; }
-  /* one tidy sheet: a title block, then a header row with a filter on it, and column widths */
-  function crdbSheet(title, sub, head, rows, widths) {
-    var aoa = [[title], [sub], []].concat([head], rows);
-    var ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = widths.map(function (w) { return { wch: w }; });
-    ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: head.length - 1 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: head.length - 1 } }];
-    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 3, c: 0 }, e: { r: 3 + Math.max(rows.length, 1), c: head.length - 1 } }) };
-    return ws;
+  /* ================= THE WORKBOOK WRITER (v2.6) =========================
+   *
+   * Every file this app sends out used to come from SheetJS, whose free build
+   * writes values and nothing else: no fill, no font, no border, no frozen
+   * pane. So every workbook arrived as naked grey rows that somebody then had
+   * to dress by hand before it could be sent to the bank or to an officer.
+   *
+   * An .xlsx is a zip of XML, and the zip writer is already here for the BDO
+   * folders. So this writes the XML itself - header band, borders, banded
+   * rows, column widths, number formats, frozen panes, a filter on the header
+   * and real formulas - and every download in the app goes out dressed.
+   */
+  var XLC = {
+    head: 'FF1F3A5F',     /* the header band - the navy of the picture reports */
+    band: 'FFF3F6FA',     /* every other row, so the eye keeps its line */
+    red: 'FFC00000', purple: 'FF7030A0', grey: 'FF7F7F7F', green: 'FF2E7D32',
+    redBg: 'FFFBE3E3', purpleBg: 'FFECE1F7', greyBg: 'FFF2F2F2', greenBg: 'FFE2F0D9',
+    sect: 'FFE8EDF5'      /* a heading inside the table */
+  };
+  function xlEsc(v) {
+    return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      /* a control character is not legal in XML and kills the whole file */
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
   }
-  function crdbBook(sheets) {
-    var wb = XLSX.utils.book_new();
-    sheets.forEach(function (s) { XLSX.utils.book_append_sheet(wb, s[1], s[0].slice(0, 31)); });
-    return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
+  function xlCol(n) {                       /* 1 -> A, 27 -> AA */
+    var s = '';
+    while (n > 0) { var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = (n - 1 - m) / 26; }
+    return s;
+  }
+  /* 2026-12-10 -> the number Excel keeps dates in (days since 1899-12-30) */
+  function xlSerial(v) {
+    var d = v instanceof Date ? v : new Date(String(v) + 'T00:00:00');
+    if (isNaN(d)) return null;
+    return Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 86400000);
+  }
+  function xlIsDate(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v); }
+
+  /* The style book. Every cell asks for what it wants - a format, a colour, a
+   * fill - and gets back one number; the book writes itself at the end. */
+  function xlStyles() {
+    var fmts = [], fonts = [], fills = ['none', 'gray125'], xfs = [], seen = {};
+    function idx(list, key) { var i = list.indexOf(key); if (i < 0) { list.push(key); i = list.length - 1; } return i; }
+    return {
+      /* o: { fmt, bold, color, fill, align ('c'|'l'|'r'), wrap, size } */
+      id: function (o) {
+        o = o || {};
+        var key = JSON.stringify([o.fmt || '', !!o.bold, o.color || '', o.fill || '', o.align || '', !!o.wrap, o.size || 10]);
+        if (seen[key] !== undefined) return seen[key];
+        var numFmt = o.fmt ? 164 + idx(fmts, o.fmt) : 0;
+        var font = idx(fonts, JSON.stringify([o.size || 10, !!o.bold, o.color || '']));
+        var fill = o.fill ? idx(fills, o.fill) : 0;
+        xfs.push({ numFmt: numFmt, font: font, fill: fill, align: o.align || '', wrap: !!o.wrap });
+        /* cellXfs opens with a plain default at 0, so this one is at length */
+        return (seen[key] = xfs.length);
+      },
+      xml: function () {
+        var out = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">';
+        out += '<numFmts count="' + fmts.length + '">' + fmts.map(function (f, i) {
+          return '<numFmt numFmtId="' + (164 + i) + '" formatCode="' + xlEsc(f) + '"/>';
+        }).join('') + '</numFmts>';
+        out += '<fonts count="' + (fonts.length + 1) + '"><font><sz val="10"/><name val="Calibri"/></font>' +
+          fonts.map(function (f) {
+            var p = JSON.parse(f);
+            return '<font><sz val="' + p[0] + '"/>' + (p[1] ? '<b/>' : '') +
+              (p[2] ? '<color rgb="' + p[2] + '"/>' : '') + '<name val="Calibri"/></font>';
+          }).join('') + '</fonts>';
+        out += '<fills count="' + fills.length + '">' + fills.map(function (f) {
+          return f === 'none' ? '<fill><patternFill patternType="none"/></fill>'
+            : f === 'gray125' ? '<fill><patternFill patternType="gray125"/></fill>'
+              : '<fill><patternFill patternType="solid"><fgColor rgb="' + f + '"/><bgColor indexed="64"/></patternFill></fill>';
+        }).join('') + '</fills>';
+        /* 0 = no border, 1 = thin all round: every cell of every sheet */
+        out += '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>' +
+          '<border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border></borders>';
+        out += '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>';
+        out += '<cellXfs count="' + (xfs.length + 1) + '"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+          xfs.map(function (x) {
+            var al = x.align === 'c' ? 'center' : x.align === 'r' ? 'right' : x.align === 'l' ? 'left' : '';
+            return '<xf numFmtId="' + x.numFmt + '" fontId="' + (x.font + 1) + '" fillId="' + x.fill + '" borderId="1" xfId="0"' +
+              ' applyBorder="1" applyFont="1"' + (x.numFmt ? ' applyNumberFormat="1"' : '') +
+              (x.fill ? ' applyFill="1"' : '') + ((al || x.wrap) ? ' applyAlignment="1"' : '') + '>' +
+              ((al || x.wrap)
+                ? '<alignment' + (al ? ' horizontal="' + al + '"' : '') + ' vertical="center"' +
+                  (x.wrap ? ' wrapText="1"' : '') + '/>'
+                : '') + '</xf>';
+          }).join('') + '</cellXfs>';
+        out += '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+        return out;
+      }
+    };
+  }
+
+  /* one sheet of a workbook
+   * spec = { name, title, sub, cols:[{h,w,fmt,align,type}], rows:[[...]],
+   *          band, freeze (columns kept on screen), rowFill(row,i),
+   *          cellStyle(colIndex, value, row, i) -> style object or null,
+   *          bar (1-based column to draw a data bar down) }                */
+  function xlSheetXml(spec, sty) {
+    var cols = spec.cols || [], rows = spec.rows || [], nC = cols.length;
+    var top = [];                                   /* the lines above the header */
+    if (spec.title) top.push(spec.title);
+    if (spec.sub) top.push(spec.sub);
+    /* pre: a small block of its own above the table - the score breakdown the
+     * performance report carries. notes: the lines under it that say where a
+     * figure came from. */
+    var pre = spec.pre || [], notes = spec.notes || [];
+    var headRow = top.length + pre.length + (pre.length ? 1 : 0) + 1;
+    var firstData = headRow + 1, lastRow = headRow + rows.length;
+    var sHead = sty.id({ bold: true, color: 'FFFFFFFF', fill: XLC.head, align: 'c', wrap: true });
+    var sTitle = sty.id({ bold: true, size: 13, color: XLC.head });
+    var sSub = sty.id({ size: 9, color: 'FF7F7F7F' });
+    /* a heading inside the table - the band titles the old sheets carried */
+    var sSect = sty.id({ bold: true, size: 11, color: XLC.head, fill: XLC.sect });
+    var merges = [];
+    var xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<dimension ref="A1:' + xlCol(Math.max(nC, 1)) +
+      Math.max(lastRow + (notes.length ? notes.length + 1 : 0), 1) + '"/>';
+    /* the header row and the first columns stay on screen while he scrolls */
+    var fz = Math.min(spec.freeze === undefined ? 0 : spec.freeze, Math.max(nC - 1, 0));
+    xml += '<sheetViews><sheetView workbookViewId="0">' +
+      '<pane' + (fz ? ' xSplit="' + fz + '"' : '') + ' ySplit="' + headRow + '" topLeftCell="' +
+      xlCol(fz + 1) + firstData + '" activePane="bottomRight" state="frozen"/>' +
+      '<selection pane="bottomRight" activeCell="' + xlCol(fz + 1) + firstData + '" sqref="' + xlCol(fz + 1) + firstData + '"/>' +
+      '</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>';
+    if (nC) {
+      xml += '<cols>' + cols.map(function (c, i) {
+        return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + (c.w || 14) + '" customWidth="1"/>';
+      }).join('') + '</cols>';
+    }
+    xml += '<sheetData>';
+    top.forEach(function (line, i) {
+      if (nC > 1) merges.push('A' + (i + 1) + ':' + xlCol(nC) + (i + 1));
+      xml += '<row r="' + (i + 1) + '" ht="' + (i ? 14 : 20) + '" customHeight="1">' +
+        '<c r="A' + (i + 1) + '" s="' + (i ? sSub : sTitle) + '" t="inlineStr"><is><t xml:space="preserve">' +
+        xlEsc(line) + '</t></is></c></row>';
+    });
+    pre.forEach(function (p, i) {
+      var r = top.length + i + 1, cells = '';
+      var st = { bold: !!p.bold, fill: p.fill || '', align: p.align || '' };
+      (p.cells || []).forEach(function (v, ci) {
+        var cst = { bold: st.bold, fill: st.fill, align: ci ? 'c' : st.align,
+                    fmt: (p.fmts && p.fmts[ci]) || '' };
+        var ref = xlCol(ci + 1) + r;
+        if (v === null || v === undefined || v === '') { cells += '<c r="' + ref + '" s="' + sty.id(cst) + '"/>'; return; }
+        if (typeof v === 'number' && isFinite(v)) {
+          cells += '<c r="' + ref + '" s="' + sty.id(cst) + '"><v>' + v + '</v></c>';
+          return;
+        }
+        cells += '<c r="' + ref + '" s="' + sty.id(cst) + '" t="inlineStr"><is><t xml:space="preserve">' +
+          xlEsc(v) + '</t></is></c>';
+      });
+      xml += '<row r="' + r + '">' + cells + '</row>';
+    });
+    if (pre.length) xml += '<row r="' + (headRow - 1) + '"/>';     /* a line of air */
+    xml += '<row r="' + headRow + '" ht="' + (spec.headHt || 30) + '" customHeight="1">' + cols.map(function (c, i) {
+      return '<c r="' + xlCol(i + 1) + headRow + '" s="' + sHead + '" t="inlineStr"><is><t xml:space="preserve">' +
+        xlEsc(c.h === undefined ? '' : c.h) + '</t></is></c>';
+    }).join('') + '</row>';
+    rows.forEach(function (row, ri) {
+      var fill = spec.rowFill ? spec.rowFill(row, ri) : '';
+      if (!fill && spec.band && ri % 2 === 1) fill = XLC.band;
+      var r = firstData + ri, cells = '';
+      /* a line with nothing but a title in the first column is a heading in
+       * the middle of the table, not a row of figures */
+      if (spec.sections && nC > 1 && row[0] !== '' && row[0] !== undefined && row[0] !== null &&
+          row.slice(1).every(function (v) { return v === '' || v === undefined || v === null; })) {
+        merges.push('A' + r + ':' + xlCol(nC) + r);
+        xml += '<row r="' + r + '" ht="20" customHeight="1">';
+        for (var si = 0; si < nC; si++) {
+          xml += '<c r="' + xlCol(si + 1) + r + '" s="' + sSect + '"' +
+            (si ? '/>' : ' t="inlineStr"><is><t xml:space="preserve">' + xlEsc(row[0]) + '</t></is></c>');
+        }
+        xml += '</row>';
+        return;
+      }
+      for (var i = 0; i < nC; i++) {
+        var c = cols[i], v = row[i], ref = xlCol(i + 1) + r;
+        var over = spec.cellStyle ? spec.cellStyle(i, v, row, ri) : null;
+        var st = { fmt: c.fmt || '', align: c.align || '', fill: fill };
+        if (over) { for (var k in over) if (over.hasOwnProperty(k)) st[k] = over[k]; }
+        /* a formula: written as the formula, so the sheet stays alive when
+         * somebody edits a number in it */
+        if (typeof v === 'string' && v.charAt(0) === '=') {
+          cells += '<c r="' + ref + '" s="' + sty.id(st) + '"><f>' + xlEsc(v.slice(1).replace(/\{r\}/g, r)) + '</f></c>';
+          continue;
+        }
+        if (v === null || v === undefined || v === '') { cells += '<c r="' + ref + '" s="' + sty.id(st) + '"/>'; continue; }
+        if (c.type === 'date' || (c.type !== 'text' && xlIsDate(v))) {
+          var sn = xlSerial(v);
+          if (sn !== null) {
+            if (!st.fmt) st.fmt = 'dd\\-mmm\\-yyyy';
+            if (!st.align) st.align = 'c';
+            cells += '<c r="' + ref + '" s="' + sty.id(st) + '"><v>' + sn + '</v></c>';
+            continue;
+          }
+        }
+        if (typeof v === 'number' && isFinite(v)) {
+          cells += '<c r="' + ref + '" s="' + sty.id(st) + '"><v>' + v + '</v></c>';
+          continue;
+        }
+        cells += '<c r="' + ref + '" s="' + sty.id(st) + '" t="inlineStr"><is><t xml:space="preserve">' +
+          xlEsc(v) + '</t></is></c>';
+      }
+      xml += '<row r="' + r + '">' + cells + '</row>';
+    });
+    notes.forEach(function (line, i) {
+      var r = lastRow + 2 + i;
+      if (nC > 1) merges.push('A' + r + ':' + xlCol(nC) + r);
+      xml += '<row r="' + r + '" ht="14" customHeight="1"><c r="A' + r + '" s="' + sSub + '" t="inlineStr">' +
+        '<is><t xml:space="preserve">' + xlEsc(line) + '</t></is></c></row>';
+    });
+    xml += '</sheetData>';
+    if (nC && rows.length) {
+      xml += '<autoFilter ref="A' + headRow + ':' + xlCol(nC) + lastRow + '"/>';
+    }
+    if (merges.length) {
+      xml += '<mergeCells count="' + merges.length + '">' +
+        merges.map(function (m) { return '<mergeCell ref="' + m + '"/>'; }).join('') + '</mergeCells>';
+    }
+    if (spec.bar && rows.length) {
+      var bc = xlCol(spec.bar);
+      xml += '<conditionalFormatting sqref="' + bc + firstData + ':' + bc + lastRow + '">' +
+        '<cfRule type="dataBar" priority="1"><dataBar><cfvo type="min"/><cfvo type="max"/>' +
+        '<color rgb="FF638EC6"/></dataBar></cfRule></conditionalFormatting>';
+    }
+    xml += '<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/>' +
+      '<pageSetup orientation="landscape" fitToWidth="1" paperSize="9"/></worksheet>';
+    return xml;
+  }
+
+  /* the whole workbook: the parts an .xlsx must have, zipped */
+  function xlBookBytes(sheets) {
+    var sty = xlStyles(), used = {};
+    var names = sheets.map(function (s, i) {
+      var n = String(s.name || ('Sheet' + (i + 1))).replace(/[\[\]:*?\/\\]/g, ' ').trim().slice(0, 28) || ('Sheet' + (i + 1));
+      var base = n, k = 2;
+      while (used[n.toLowerCase()]) n = base.slice(0, 25) + ' ' + (k++);
+      used[n.toLowerCase()] = true;
+      return n;
+    });
+    var bodies = sheets.map(function (s) { return xlSheetXml(s, sty); });   /* styles collect as we go */
+    var files = [
+      { name: '[Content_Types].xml', text:
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+        '<Default Extension="xml" ContentType="application/xml"/>' +
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+        sheets.map(function (s, i) {
+          return '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
+        }).join('') +
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+        '</Types>' },
+      { name: '_rels/.rels', text:
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+        '</Relationships>' },
+      { name: 'xl/workbook.xml', text:
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"' +
+        ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' +
+        names.map(function (n, i) {
+          return '<sheet name="' + xlEsc(n) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>';
+        }).join('') + '</sheets><calcPr calcId="0" fullCalcOnLoad="1"/></workbook>' },
+      { name: 'xl/_rels/workbook.xml.rels', text:
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        sheets.map(function (s, i) {
+          return '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>';
+        }).join('') +
+        '<Relationship Id="rId' + (sheets.length + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+        '</Relationships>' }
+    ];
+    bodies.forEach(function (b, i) { files.push({ name: 'xl/worksheets/sheet' + (i + 1) + '.xml', text: b }); });
+    files.push({ name: 'xl/styles.xml', text: sty.xml() });          /* last: it knows everything now */
+    var enc = new TextEncoder();
+    return files.map(function (f) { return { name: f.name, data: enc.encode(f.text) }; });
+  }
+  /* A workbook can be a few megabytes of XML. Where the browser can deflate
+   * (every phone since 2023) it goes out a fifth of the size; where it cannot,
+   * it goes out stored, which Excel opens just the same. */
+  function xlBook(sheets) {
+    var files = xlBookBytes(sheets);
+    if (typeof CompressionStream !== 'function' || typeof Response !== 'function') {
+      return Promise.resolve(zipStore(files));
+    }
+    return Promise.all(files.map(function (f) {
+      return new Response(new Blob([f.data]).stream().pipeThrough(new CompressionStream('deflate-raw')))
+        .arrayBuffer().then(function (b) { return { name: f.name, data: f.data, comp: new Uint8Array(b) }; });
+    })).then(function (list) { return zipWrite(list); })
+      .catch(function () { return zipStore(files); });
+  }
+  /* save it, with the spinner on while it is built */
+  function xlSave(fileName, sheets) {
+    netStart();
+    return xlBook(sheets).then(function (bytes) {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      a.download = safeName(fileName) + '.xlsx';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+      netEnd();
+    }).catch(function (e) { netEnd(); toast(t('Could not build that file') + ': ' + e.message, 'err'); });
+  }
+  /*
+   * THE SHORT WAY IN. Hand it what the old code handed SheetJS - an array of
+   * plain objects - and it reads the columns off the first one, measures each
+   * one against its own contents, and decides what is a number, what is a date
+   * and what is words. Every workbook in the app comes out of here, so they
+   * all look like one house.
+   */
+  function xlAuto(name, data, opts) {
+    opts = opts || {};
+    var keys = [];
+    (data || []).forEach(function (r) {
+      Object.keys(r).forEach(function (k) { if (keys.indexOf(k) < 0) keys.push(k); });
+    });
+    var cols = keys.map(function (k) {
+      var wide = String(k).length, num = 0, nonEmpty = 0, dates = 0;
+      (data || []).forEach(function (r) {
+        var v = r[k];
+        if (v === null || v === undefined || v === '') return;
+        nonEmpty++;
+        if (typeof v === 'number') num++;
+        else if (xlIsDate(v)) dates++;
+        wide = Math.max(wide, String(v).length);
+      });
+      var allNum = nonEmpty > 0 && num === nonEmpty, allDate = nonEmpty > 0 && dates === nonEmpty;
+      return {
+        h: k, w: Math.max(7, Math.min(wide + 3, 42)),
+        align: (allNum || allDate || wide <= 12) ? 'c' : '',
+        fmt: allNum ? '#,##0' : '',
+        type: allDate ? 'date' : ''
+      };
+    });
+    (opts.cols || []).forEach(function (o) {                 /* a named column can say its own mind */
+      cols.forEach(function (c) { if (c.h === o.h) { for (var k in o) if (o.hasOwnProperty(k)) c[k] = o[k]; } });
+    });
+    return {
+      name: name, title: opts.title || '', sub: opts.sub || '', cols: cols,
+      rows: (data || []).map(function (r) { return keys.map(function (k) { return r[k]; }); }),
+      band: opts.band !== false, freeze: opts.freeze === undefined ? Math.min(3, cols.length - 1) : opts.freeze,
+      bar: opts.bar || 0, rowFill: opts.rowFill || null, cellStyle: opts.cellStyle || null
+    };
+  }
+  /*
+   * THE OTHER WAY IN: a sheet already written as rows of cells, the way the
+   * older reports build them - a few title lines, one header row, then the
+   * body, with the widths they were written with. It finds the header (the
+   * first line that fills more than one column), lifts the titles off the
+   * top, and dresses the rest like everything else.
+   */
+  function xlFromAoa(name, aoa, widths, opts) {
+    opts = opts || {};
+    aoa = (aoa || []).map(function (r) { return r || []; });
+    var hi = -1;
+    for (var i = 0; i < aoa.length; i++) {
+      var filled = aoa[i].filter(function (c) { return c !== '' && c !== null && c !== undefined; }).length;
+      if (filled > 1) { hi = i; break; }
+    }
+    if (hi < 0) hi = 0;
+    var head = aoa[hi] || [];
+    var body = aoa.slice(hi + 1).filter(function (r) { return r.length > 0; });
+    var tops = aoa.slice(0, hi).map(function (r) { return r[0] === undefined || r[0] === null ? '' : String(r[0]); })
+      .filter(function (x) { return x !== ''; });
+    /* the second line is the one that says what this sheet IS - the first is
+     * the company on every sheet we make */
+    var title = tops.length > 1 ? tops[1] : (tops[0] || '');
+    var sub = tops.filter(function (x) { return x !== title; }).join('   \u00b7   ');
+    var cols = head.map(function (h, i) {
+      var w = 0, num = 0, nonEmpty = 0, dates = 0, wide = String(h === undefined ? '' : h).length;
+      if (widths && widths[i]) w = widths[i].wch || widths[i].width || widths[i];
+      body.forEach(function (r) {
+        var v = r[i];
+        if (v === null || v === undefined || v === '') return;
+        nonEmpty++;
+        if (typeof v === 'number') num++; else if (xlIsDate(v)) dates++;
+        wide = Math.max(wide, String(v).length);
+      });
+      var allNum = nonEmpty > 0 && num === nonEmpty, allDate = nonEmpty > 0 && dates === nonEmpty;
+      return {
+        h: h === undefined || h === null ? '' : h,
+        w: w || Math.max(7, Math.min(wide + 3, 42)),
+        align: (allNum || allDate || wide <= 12) ? 'c' : '',
+        fmt: allNum ? '#,##0' : '', type: allDate ? 'date' : ''
+      };
+    });
+    (opts.cols || []).forEach(function (o) {
+      cols.forEach(function (c) { if (c.h === o.h) { for (var k in o) if (o.hasOwnProperty(k)) c[k] = o[k]; } });
+    });
+    return {
+      name: name, title: opts.title === undefined ? title : opts.title,
+      sub: opts.sub === undefined ? sub : opts.sub, cols: cols, rows: body,
+      band: opts.band !== false, freeze: opts.freeze === undefined ? Math.min(3, Math.max(cols.length - 1, 0)) : opts.freeze,
+      bar: opts.bar || 0, rowFill: opts.rowFill || null, cellStyle: opts.cellStyle || null,
+      sections: opts.sections !== false
+    };
+  }
+  /* one sheet, the old one-liner: xlOne('Unserved', rows, 'Unserved agents - December 2026') */
+  function xlOne(sheetName, data, fileName, opts) {
+    return xlSave(fileName, [xlAuto(sheetName, data, opts)]);
+  }
+
+  /* ---------------- the two office workbooks (v2.6) ---------------- */
+  /* the colours the office already uses for these categories */
+  var INACT_CAT = {
+    'STILL INACTIVE': { bg: XLC.redBg, ink: XLC.red },
+    'TURNED INACTIVE': { bg: XLC.greenBg, ink: XLC.green },
+    'AT RISK': { bg: XLC.purpleBg, ink: XLC.purple },
+    'NO RECORD': { bg: XLC.greyBg, ink: XLC.grey }
+  };
+  function inactiveCols(prevLabel) {
+    return [
+      { h: 'SN', w: 6, align: 'c' },
+      { h: 'AGENT ACC', w: 16, align: 'c', type: 'text' },
+      { h: 'AGENT NAME', w: 34 },
+      { h: 'MOBILE', w: 14, align: 'c', type: 'text' },
+      { h: 'BRANCH', w: 15.3, align: 'c' },
+      { h: 'BDO', w: 20, align: 'c' },
+      { h: prevLabel || 'LAST MONTH STATUS', w: 11, align: 'c' },
+      { h: 'LAST TNX DATE', w: 13, align: 'c', type: 'date' },
+      { h: 'DAYS WITHOUT TNX', w: 13, align: 'c' },
+      { h: 'CATEGORY', w: 17, align: 'c' },
+      { h: 'SERVED', w: 13, align: 'c' },
+      { h: 'VISITED', w: 13, align: 'c' }
+    ];
+  }
+  function inactiveRows(list) {
+    return list.map(function (r, i) {
+      /* a dash where nothing is known, never a blank and never a zero - the
+       * office writes it that way and a blank reads as an oversight */
+      return [i + 1, r.acc, r.name, r.phone || '-', r.branch || '-', r.bdoName, r.prevStatus || '-',
+              r.lastTxn || '-', r.days === null || r.days === undefined ? '-' : r.days, r.category,
+              r.served ? 'SERVED' : 'NOT SERVED', r.visited ? 'VISITED' : 'NOT VISITED'];
+    });
+  }
+  function inactiveSheet(name, list, prevLabel) {
+    return {
+      name: name, cols: inactiveCols(prevLabel), rows: inactiveRows(list), freeze: 3, headHt: 34,
+      rowFill: function (row) { return (INACT_CAT[row[9]] || {}).bg || ''; },
+      cellStyle: function (i, v) {
+        if (i === 9 && INACT_CAT[v]) return { fill: INACT_CAT[v].ink, color: 'FFFFFFFF', bold: true };
+        if (i === 10 || i === 11) return { color: String(v).indexOf('NOT ') === 0 ? XLC.red : XLC.green, bold: true };
+        return null;
+      }
+    };
+  }
+  function inactiveXlsx(d) {
+    var rows = d.rows || [];
+    if (!rows.length) { toast(t('Nothing to download'), 'warn'); return; }
+    /* the whole list first, then a sheet each officer can be sent on its own */
+    var sheets = [inactiveSheet('Inactive Agents', rows, d.prevLabel)];
+    var by = {}, order = [];
+    rows.forEach(function (r) {
+      var k = r.bdoName || 'UN-ALLOCATED';
+      if (!by[k]) { by[k] = []; order.push(k); }
+      by[k].push(r);
+    });
+    order.sort(function (a, b) {
+      if ((a === 'UN-ALLOCATED') !== (b === 'UN-ALLOCATED')) return a === 'UN-ALLOCATED' ? 1 : -1;
+      return by[b].length - by[a].length;
+    });
+    order.forEach(function (k) { sheets.push(inactiveSheet(k, by[k], d.prevLabel)); });
+    xlSave('Inactive and At-Risk Agents by BDO - ' + shortMonth(d.month), sheets);
+  }
+  function accelXlsx(d) {
+    var rows = d.rows || [];
+    if (!rows.length) { toast(t('No withdraw targets yet this month'), 'warn'); return; }
+    xlSave('Agent Withdraw Progress by BDO - ' + shortMonth(d.month), [{
+      name: 'Agent List',
+      cols: [
+        { h: 'SN', w: 6, align: 'c' },
+        { h: 'AGENT ACC', w: 16, align: 'c', type: 'text' },
+        { h: 'AGENT NAME', w: 38 },
+        { h: 'BRANCH', w: 14, align: 'c' },
+        { h: 'BDO', w: 20, align: 'c' },
+        { h: 'TNX GIVEN', w: 11, align: 'c', fmt: '#,##0' },
+        { h: 'TNX ACHIEVED', w: 13, align: 'c', fmt: '#,##0' },
+        { h: 'TNX REMAINED', w: 13, align: 'c', fmt: '#,##0' },
+        { h: 'BONUS (TSHS)', w: 14, align: 'c', fmt: '#,##0' },
+        { h: '% ACHIEVED', w: 12, align: 'c', fmt: '0.0%' }
+      ],
+      rows: rows.map(function (r, i) {
+        return [i + 1, r.acc, r.name, r.branch, r.bdoName, r.target, r.txn,
+                '=MAX(F{r}-G{r},0)', r.bonus || '', '=IF(F{r}=0,0,G{r}/F{r})'];
+      }),
+      band: true, freeze: 3, bar: 10
+    }]);
+  }
+  /* 2026-12 -> Dec 2026, the way the office names these files */
+  function shortMonth(m) {
+    var d = new Date(String(m) + '-01T00:00:00');
+    return isNaN(d) ? String(m) : d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+  }
+
+  /* one tidy sheet: a title block, then a header row with a filter on it, and column widths */
+  function crdbSheet(name, title, sub, head, rows, widths) {
+    return xlFromAoa(name, [[title], [sub], []].concat([head], rows),
+                     widths.map(function (w) { return { wch: w }; }),
+                     { title: title, sub: sub, freeze: 2 });
   }
   /*
    * EVERY BDO'S OWN TWO WORKBOOKS (v2.4), from the day's CRDB file: the agents
@@ -3509,74 +4026,80 @@
       var yv = g.served.reduce(function (s, a) { return s + (a.yValue || 0); }, 0);
       var nw = g.served.filter(function (a) { return a.isNew; }).length;
       var sub = function (n, what) { return what + ': ' + n + ' agents · ' + (bl.join(', ') || '-') + ' · CRDB file of ' + when; };
-      var sSheets = [['All served', crdbSheet(g.name + ' - SERVED THIS MONTH', sub(g.served.length, 'Served') + ' · float ' + fmt(fl) + ' TZS',
-        sHead, g.served.map(sRow), sW)]];
-      var uSheets = [['All not served', crdbSheet(g.name + ' - NOT SERVED THIS MONTH', sub(g.unserved.length, 'Not served'), uHead, g.unserved.map(uRow), uW)]];
+      var sSheets = [crdbSheet('All served', g.name + ' - SERVED THIS MONTH', sub(g.served.length, 'Served') + ' · float ' + fmt(fl) + ' TZS',
+        sHead, g.served.map(sRow), sW)];
+      var uSheets = [crdbSheet('All not served', g.name + ' - NOT SERVED THIS MONTH', sub(g.unserved.length, 'Not served'), uHead, g.unserved.map(uRow), uW)];
       if (bl.length > 1) bl.forEach(function (b) {
         var s1 = g.served.filter(function (a) { return (a.branch || '-') === b; });
         var u1 = g.unserved.filter(function (a) { return (a.branch || '-') === b; });
-        if (s1.length) sSheets.push([safeName(b), crdbSheet(g.name + ' - ' + b + ' - SERVED', s1.length + ' agents · CRDB file of ' + when, sHead, s1.map(sRow), sW)]);
-        if (u1.length) uSheets.push([safeName(b), crdbSheet(g.name + ' - ' + b + ' - NOT SERVED', u1.length + ' agents · CRDB file of ' + when, uHead, u1.map(uRow), uW)]);
+        if (s1.length) sSheets.push(crdbSheet(safeName(b), g.name + ' - ' + b + ' - SERVED', s1.length + ' agents · CRDB file of ' + when, sHead, s1.map(sRow), sW));
+        if (u1.length) uSheets.push(crdbSheet(safeName(b), g.name + ' - ' + b + ' - NOT SERVED', u1.length + ' agents · CRDB file of ' + when, uHead, u1.map(uRow), uW));
       });
-      files.push({ name: folder + safeName(g.name) + ' - Served (' + g.served.length + ') ' + asOf + '.xlsx', data: crdbBook(sSheets) });
-      files.push({ name: folder + safeName(g.name) + ' - Not served (' + g.unserved.length + ') ' + asOf + '.xlsx', data: crdbBook(uSheets) });
+      files.push({ name: folder + safeName(g.name) + ' - Served (' + g.served.length + ') ' + asOf + '.xlsx', specs: sSheets });
+      files.push({ name: folder + safeName(g.name) + ' - Not served (' + g.unserved.length + ') ' + asOf + '.xlsx', specs: uSheets });
       var all = g.served.length + g.unserved.length;
       sum.push([gi + 1, g.name, bl.join(', '), all, g.served.length, all ? Math.round(g.served.length / all * 100) + '%' : '-', g.unserved.length, fl, yv, nw]);
     });
     var tot = sum.reduce(function (s, r) { return [s[0] + r[3], s[1] + r[4], s[2] + r[6], s[3] + r[7], s[4] + r[8], s[5] + r[9]]; }, [0, 0, 0, 0, 0, 0]);
     sum.push(['', 'TOTAL', '', tot[0], tot[1], tot[0] ? Math.round(tot[1] / tot[0] * 100) + '%' : '-', tot[2], tot[3], tot[4], tot[5]]);
-    files.unshift({ name: root + '00 Summary ' + asOf + '.xlsx', data: crdbBook([['Summary', crdbSheet('CRDB DAILY - EVERY BDO', 'CRDB file of ' + when + ' · served and not served this month, by the agents\' branches',
+    files.unshift({ name: root + '00 Summary ' + asOf + '.xlsx', specs: [crdbSheet('Summary', 'CRDB DAILY - EVERY BDO',
+      'CRDB file of ' + when + ' · served and not served this month, by the agents\' branches',
       ['No.', 'BDO', 'Branches', 'Agents in the file', 'Served', 'Served %', 'Not served', 'MTD float (TZS)', 'Yesterday (TZS)', 'New yesterday'], sum,
-      [5, 22, 40, 12, 10, 10, 12, 18, 16, 13])]]) });
+      [5, 22, 40, 12, 10, 10, 12, 18, 16, 13])] });
     return files;
   }
   function crdbZip() {
     var d = state._crdb;
     if (!d || !d.month || !d.manager) { toast(t('Nothing to download'), 'warn'); return; }
-    if (!xlsxReady()) return;
-    try {
-      var files = crdbZipFiles(d);
+    /* each BDO's workbook is built and squeezed on its own, then they all go
+     * into one zip - no library needed for any of it (v2.6) */
+    var plan = crdbZipFiles(d);
+    netStart();
+    return Promise.all(plan.map(function (p) {
+      return xlBook(p.specs).then(function (bytes) { return { name: p.name, data: bytes }; });
+    })).then(function (files) {
       var blob = new Blob([zipStore(files)], { type: 'application/zip' });
       var a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = 'CRDB BDO files ' + (d.last || d.month) + '.zip';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+      netEnd();
       toast(t('ZIP ready') + ': ' + fmt(files.length) + ' ' + t('files'), 'ok');
-    } catch (e) { toast(t('Could not build the ZIP') + ': ' + e.message, 'err'); }
+    }).catch(function (e) { netEnd(); toast(t('Could not build the ZIP') + ': ' + e.message, 'err'); });
   }
   function crdbExcel() {
     var d = state._crdb; if (!d || !d.month) { toast(t('Nothing to download'), 'warn'); return; }
-    if (!xlsxReady()) return;
-    var wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.days || []).map(function (x) {
+    var when = 'CRDB file of ' + crdbDayText(d.last);
+    var sheets = [];
+    sheets.push(xlAuto('Days', (d.days || []).map(function (x) {
       return { 'Day': x.day, 'Yesterday float (TZS)': x.yValue, 'Yesterday txns': x.yVol, 'Agents served that day': x.yAgents,
         'MTD float (TZS)': x.mValue, 'MTD txns': x.mVol, 'Served MTD': x.mAgents, 'Mapped': x.mapped, 'Not served MTD': x.unserved };
-    })), 'Days');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.branchDay || []).map(function (b) {
+    }), { title: 'THE BANK\'S FILE, DAY BY DAY', sub: when }));
+    sheets.push(xlAuto('Yesterday by branch', (d.branchDay || []).map(function (b) {
       return { 'Branch': b.branch || 'Not in our agent list', 'BDO': b.bdoName, 'Served yesterday': b.yAgents, 'Value yesterday': b.yValue, 'Txns yesterday': b.yVol,
         'New this month': b.newCount, 'New agents': b.newAgents.map(function (x) { return x.name + ' (' + x.acc + ')'; }).join(', '),
         'Agents in branch': b.base, 'Served this month': b.mAgents, 'Value this month': b.mValue };
-    })), 'Yesterday by branch');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.tills || []).map(function (x) {
+    }), { title: 'YESTERDAY, BRANCH BY BRANCH', sub: when }));
+    sheets.push(xlAuto('Tills', (d.tills || []).map(function (x) {
       return { 'Till (POS)': x.pos, 'Name': x.label, 'Held by': x.bdoName, 'Location': x.location, 'Yesterday float': x.yValue, 'Yesterday txns': x.yVol,
         'MTD float': x.mValue, 'MTD txns': x.mVol, 'Agents': x.agents, 'Float out': x.outValue, 'Float back': x.inValue,
         'Days worked': x.activeDays, 'Last worked': x.lastDay };
-    })), 'Tills');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.bdos || []).map(function (b) {
+    }), { title: 'EVERY TILL', sub: when }));
+    sheets.push(xlAuto('BDOs', (d.bdos || []).map(function (b) {
       return { 'BDO': b.name, 'Tills': b.tills.join(' '), 'Till float MTD': b.tillValue, 'Till txns MTD': b.tillVol, 'Till float yesterday': b.tillYValue,
         'Branch agents served': b.served, 'Branch agents not served': b.unserved, 'Branch float MTD': b.branchValue,
         'Served ticks': b.ticks, 'Ticks the bank confirms': b.ticksOk };
-    })), 'BDOs');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.served || []).map(function (a) {
+    }), { title: 'EVERY OFFICER, AS THE BANK SEES HIM', sub: when }));
+    sheets.push(xlAuto('Served', (d.served || []).map(function (a) {
       return { 'Agent': a.acc, 'Name': a.name, 'Branch': a.branch, 'BDO': a.bdoName, 'MTD float': a.mValue, 'MTD txns': a.mVol,
         'Float out': a.outValue, 'Float back': a.inValue, 'Yesterday': a.yValue, 'Served mark': a.creditTo, 'Tills': a.tills, 'Phone': a.phone, 'Location': a.location };
-    })), 'Served');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.unserved || []).map(function (a) {
+    }), { title: 'AGENTS THE BANK SERVED THIS MONTH', sub: when }));
+    sheets.push(xlAuto('Not served', (d.unserved || []).map(function (a) {
       return { 'Agent': a.acc, 'Name': a.name, 'Branch': a.branch, 'BDO': a.bdoName, 'Phone': a.phone, 'Location': a.location,
         'Last served by the bank': a.lastDay, 'Ticked served by': a.tickedByName };
-    })), 'Not served');
-    XLSX.writeFile(wb, 'CRDB daily - ' + (d.last || d.month) + '.xlsx');
+    }), { title: 'AGENTS THE BANK SHOWS NOTHING FOR THIS MONTH', sub: when }));
+    xlSave('CRDB daily - ' + (d.last || d.month), sheets);
   }
   /*
    * AGENT LOCATIONS (v2.1). Every agent a BDO answers for - served or not -
@@ -3711,15 +4234,13 @@
   }
   function unservedExcel() {
     var d = state._uns; if (!d || !(d.items || []).length) { toast(t('Nothing to download'), 'warn'); return; }
-    if (!xlsxReady()) return;
     var data = d.items.map(function (a, i) {
       return { 'No.': i + 1, 'Acc Number': a.acc, 'Acc Name': a.name, 'Branch': a.branch, 'Activation Status': a.actStatus,
                'Phone': a.phone, 'Physical Location': a.physical_location, 'Location by': a.locByName || '',
                'Served this month by': a.servedByName || '' };
     });
-    var wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), 'Unserved');
-    XLSX.writeFile(wb, 'Unserved agents - ' + monthText(d.month) + '.xlsx');
+    xlOne('Unserved', data, 'Unserved agents - ' + monthText(d.month),
+          { title: 'AGENTS NOT YET SERVED', sub: 'Month: ' + monthText(d.month) });
   }
   /*
    * THE TICKS AS A WORKBOOK (v1.98): today's by default, the month's when that
@@ -3728,7 +4249,6 @@
    */
   function raceExcel() {
     var d = state._race; if (!d) return;
-    if (!xlsxReady()) return;
     var list = state._raceList === 'month' ? 'month' : 'today';
     var claims = (d.claims || []).filter(function (c) { return list === 'month' || c.today; });
     if (!claims.length) { toast(list === 'today' ? t('Nobody ticked yet today') : t('No ticks this month yet'), 'warn'); return; }
@@ -3763,14 +4283,16 @@
     var n = 0;
     order.forEach(function (b) { by[b].forEach(function (c) { var r = rowOf(c, n++); all.push([r[0], c.bdoName].concat(r.slice(1))); }); });
 
-    var wb = XLSX.utils.book_new();
     var cols = [{ wch: 6 }, { wch: 16 }, { wch: 30 }, { wch: 14 }, { wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 15 }, { wch: 9 }, { wch: 20 }];
-    var ws = XLSX.utils.aoa_to_sheet(sum);
-    ws['!cols'] = [{ wch: 6 }, { wch: 26 }, { wch: 14 }, { wch: 11 }, { wch: 11 }, { wch: 19 }, { wch: 15 }];
-    XLSX.utils.book_append_sheet(wb, ws, 'Summary');
-    ws = XLSX.utils.aoa_to_sheet(all);
-    ws['!cols'] = [{ wch: 6 }, { wch: 22 }].concat(cols.slice(1));
-    XLSX.utils.book_append_sheet(wb, ws, 'All BDOs');
+    /* the status reads at a glance: confirmed green, still short red */
+    function paintStatus(i, v) {
+      if (String(v) !== v || ['Confirmed by the file', 'Still short', 'Waiting for the file', 'Not in the file'].indexOf(v) < 0) return null;
+      return { bold: true, color: v === 'Confirmed by the file' ? XLC.green : (v === 'Still short' ? XLC.red : XLC.purple) };
+    }
+    var sheets = [
+      xlFromAoa('Summary', sum, [{ wch: 6 }, { wch: 26 }, { wch: 14 }, { wch: 11 }, { wch: 11 }, { wch: 19 }, { wch: 15 }]),
+      xlFromAoa('All BDOs', all, [{ wch: 6 }, { wch: 22 }].concat(cols.slice(1)), { cellStyle: paintStatus })
+    ];
     var used = { summary: 1, 'all bdos': 1 };
     order.forEach(function (b) {
       var cs = by[b];
@@ -3781,11 +4303,9 @@
       var key = nm.toLowerCase(), k = 2;
       while (used[key]) { nm = nm.slice(0, 26) + ' ' + k++; key = nm.toLowerCase(); }
       used[key] = 1;
-      var s2 = XLSX.utils.aoa_to_sheet(aoa);
-      s2['!cols'] = cols;
-      XLSX.utils.book_append_sheet(wb, s2, nm);
+      sheets.push(xlFromAoa(nm, aoa, cols, { cellStyle: paintStatus }));
     });
-    XLSX.writeFile(wb, 'Txn acceleration ticks - ' + when + '.xlsx');
+    xlSave('Txn acceleration ticks - ' + when, sheets);
   }
   /* the board on every dashboard: today's count, each officer, and the agents */
   function accelRaceLoad() {
@@ -4039,7 +4559,6 @@
   /* both lists in one workbook, the way the office would send them */
   function followupExport() {
     var d = state._fu; if (!d) return;
-    if (!xlsxReady()) return;
     var withBdo = isManager() && !d.bdo;
     var top = [['HARDWARE SUPERMARKETS – CRDB SUPER AGENT'], ['FOLLOW-UP – ' + String(d.name).toUpperCase()],
                ['Month: ' + d.monthName + (d.branches && d.branches.length ? '   Branch: ' + d.branches.join(', ') : '')],
@@ -4056,14 +4575,16 @@
       acc.push([i + 1, a.acc, a.name, a.phone, a.branch].concat(withBdo ? [a.bdoName] : [])
         .concat([a.target, a.txn, a.left]));
     });
-    var wb = XLSX.utils.book_new();
-    var w1 = XLSX.utils.aoa_to_sheet(lost), w2 = XLSX.utils.aoa_to_sheet(acc);
     var widths = [{ wch: 6 }, { wch: 16 }, { wch: 30 }, { wch: 14 }, { wch: 16 }].concat(withBdo ? [{ wch: 18 }] : []);
-    w1['!cols'] = widths.concat([{ wch: 26 }, { wch: 6 }, { wch: 8 }, { wch: 8 }]);
-    w2['!cols'] = widths.concat([{ wch: 15 }, { wch: 14 }, { wch: 9 }]);
-    XLSX.utils.book_append_sheet(wb, w1, 'Turned Inactive');
-    XLSX.utils.book_append_sheet(wb, w2, 'Acceleration Pending');
-    XLSX.writeFile(wb, 'Follow-up - ' + d.name + ' - ' + d.monthName + '.xlsx');
+    /* a NO in the visited or served column is the reason the row is here */
+    function paintYesNo(i, v) {
+      return (v === 'NO' || v === 'YES') ? { bold: true, color: v === 'NO' ? XLC.red : XLC.green } : null;
+    }
+    xlSave('Follow-up - ' + d.name + ' - ' + d.monthName, [
+      xlFromAoa('Turned Inactive', lost, widths.concat([{ wch: 26 }, { wch: 6 }, { wch: 8 }, { wch: 8 }]),
+                { cellStyle: paintYesNo }),
+      xlFromAoa('Acceleration Pending', acc, widths.concat([{ wch: 15 }, { wch: 14 }, { wch: 9 }]))
+    ]);
   }
   function viewActiveness(v) {
     v.innerHTML =
@@ -4305,7 +4826,6 @@
     return f(lo) + ' - ' + f(hi);
   }
   function heNotServedDownload(lo, hi, month) {
-    if (!xlsxReady()) return;
     /* the month comes from whichever screen asked for the list (v2.5) */
     var m = month || state._bdMonth || state.openMonth || curMonth();
     var qs = '&month=' + encodeURIComponent(m) +
@@ -4315,7 +4835,6 @@
       var rows = d.rows || [];
       var range = heRangeLabel(d.min, d.max);
       if (!rows.length) { toast(t('No unserved high earners in') + ' ' + range, 'ok'); return; }
-      if (!xlsxReady()) return;
       var sheet = rows.map(function (r) {
         return { 'LIST': r.band, 'Agent': r.name, 'Account': r.acc,
                  'Commission': r.commission || 0,
@@ -4340,16 +4859,20 @@
         { 'Item': 'With no physical location', 'Value': rows.filter(function (r) { return !r.location; }).length },
         { 'Item': 'Generated', 'Value': d.generatedAt || '' }
       ];
-      var ws = XLSX.utils.json_to_sheet(sheet);
+      var tag = (d.min != null ? d.min : 'any') + '-' + (d.max != null ? d.max : 'any');
       /* widths set for print, so the sheet does not come off the printer as
        * eleven slivers of truncated text */
-      ws['!cols'] = [{ wch: 5 }, { wch: 28 }, { wch: 14 }, { wch: 12 }, { wch: 9 }, { wch: 22 },
-                     { wch: 30 }, { wch: 14 }, { wch: 16 }, { wch: 12 }, { wch: 11 }, { wch: 8 }];
-      var wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Not served');
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(about), 'About');
-      var tag = (d.min != null ? d.min : 'any') + '-' + (d.max != null ? d.max : 'any');
-      XLSX.writeFile(wb, 'high_earners_not_served_' + d.month + '_' + tag + (d.station ? '_' + d.station : '') + '.xlsx');
+      var W = [5, 28, 14, 12, 9, 22, 30, 14, 16, 12, 11, 8];
+      xlSave('high_earners_not_served_' + d.month + '_' + tag + (d.station ? '_' + d.station : ''), [
+        xlAuto('Not served', sheet, {
+          title: 'HIGH EARNERS NOT SERVED', sub: 'Month: ' + d.month + '   \u00b7   ' + range,
+          cols: Object.keys(sheet[0]).map(function (k, i) { return { h: k, w: W[i] }; }),
+          cellStyle: function (i, v) {
+            return (i === 4 || i === 11) ? { bold: true, color: v === 'NO' ? XLC.red : XLC.green } : null;
+          }
+        }),
+        xlAuto('About', about, { title: 'WHAT THIS LIST IS', freeze: 1 })
+      ]);
       toast(rows.length + ' ' + t('high earners not served') + ' (' + range + ')' +
             (d.noBdo ? ' - ' + d.noBdo + ' ' + t('with no BDO') : ''), 'ok');
     }).catch(function (e) { toast(e.message, 'err'); });
@@ -4537,8 +5060,6 @@
   function agentsExportAll() {
     api('agents_export_all').then(function (d) {
       if (!d.rows.length) { toast(t('No agents to export'), 'warn'); return; }
-      if (!xlsxReady()) return;
-      var wb = XLSX.utils.book_new();
       function sheetRows(list) {
         return list.map(function (r) {
           return { 'Acc name': r.name, 'Acc number': r.acc, 'Phone': r.phone,
@@ -4546,8 +5067,8 @@
                    'High-earner list': r.band, 'BDO': r.bdoName };
         });
       }
-      if (!xlsxReady()) return;
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheetRows(d.rows)), 'All agents');
+      var sub = 'Month: ' + (d.month || '') + '   ' + d.rows.length + ' agents';
+      var sheets = [xlAuto('All agents', sheetRows(d.rows), { title: 'EVERY AGENT ON THE BOOKS', sub: sub })];
       var per = {};
       d.rows.forEach(function (r) { (per[r.bdoName || r.bdo] = per[r.bdoName || r.bdo] || []).push(r); });
       var used = { 'all agents': true };
@@ -4556,11 +5077,10 @@
         var base = name, i = 2;
         while (used[name.toLowerCase()]) name = base.slice(0, 25) + ' ' + (i++);
         used[name.toLowerCase()] = true;
-        if (!xlsxReady()) return;
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheetRows(per[b])), name);
+        sheets.push(xlAuto(name, sheetRows(per[b]),
+          { title: String(b).toUpperCase(), sub: per[b].length + ' agents   Month: ' + (d.month || '') }));
       });
-      if (!xlsxReady()) return;
-      XLSX.writeFile(wb, 'all_agents_' + d.month + '.xlsx');
+      xlSave('all_agents_' + d.month, sheets);
       toast(d.rows.length + ' ' + t('agents exported - one sheet per BDO'), 'ok');
     }).catch(function (e) { toast(e.message, 'err'); });
   }
@@ -4786,7 +5306,6 @@
    * officer who gave it - one sheet for everything, one sheet per officer, so
    * the OM can hand a man his own page without cutting the file up. */
   function sweepExport(id) {
-    if (!xlsxReady()) return;
     api('sweep_export', { qs: '&id=' + id }).then(function (d) {
       if (!(d.rows || []).length) { toast(t('Nothing to export yet'), 'warn'); return; }
       var OUT = { waked: 'Awake', never: 'Not coming back', blocked: 'Blocked', '': 'NO ANSWER YET' };
@@ -4801,14 +5320,21 @@
           'Answered at': r.done_at || ''
         };
       }
-      var wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(d.rows.map(shape)), 'All');
+      var span = (d.sweep.date_from || '') + (d.sweep.date_to ? '  to  ' + d.sweep.date_to : '');
+      /* an answer still missing is the whole point of the sheet, so it is red */
+      function paint(i, v) {
+        if (i !== 9) return null;
+        return { color: v === 'NO ANSWER YET' ? XLC.red : (v === 'Awake' ? XLC.green : XLC.purple), bold: true };
+      }
+      var sheets = [xlAuto('All', d.rows.map(shape),
+        { title: 'ACTIVENESS SWEEP', sub: span, cellStyle: paint })];
       var per = {};
       d.rows.forEach(function (r) { (per[r.bdo] = per[r.bdo] || []).push(r); });
       Object.keys(per).forEach(function (b) {
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(per[b].map(shape)), String(b).slice(0, 28));
+        sheets.push(xlAuto(String(b).slice(0, 28), per[b].map(shape),
+          { title: String(b).toUpperCase(), sub: span, cellStyle: paint }));
       });
-      XLSX.writeFile(wb, 'sweep_' + (d.sweep.date_from || '') + '.xlsx');
+      xlSave('sweep_' + (d.sweep.date_from || ''), sheets);
       toast(d.rows.length + ' ' + t('rows exported'), 'ok');
     }).catch(function (e) { toast(e.message, 'err'); });
   }
@@ -4821,11 +5347,8 @@
                  'Station': a.station, 'Physical Location': a.physical_location,
                  'Last Served By': a.last_served_by || '', 'Last Served At': a.last_served_at || '' };
       });
-      if (!xlsxReady()) return;
-      var ws = XLSX.utils.json_to_sheet(rows);
-      var wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Agents with location');
-      XLSX.writeFile(wb, 'agents_with_locations_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+      xlOne('Agents with location', rows, 'agents_with_locations_' + new Date().toISOString().slice(0, 10),
+            { title: 'AGENTS WITH A PHYSICAL LOCATION' });
       toast(fmt(d.count) + ' agents exported', 'ok');
     }).catch(function (e) { toast(e.message, 'err'); });
   }
@@ -5873,69 +6396,71 @@
    * shows only its first line - which would silently drop half the summary.
    */
   function agentReportDownload(bdo) {
-    if (!xlsxReady()) return;
     var m = state._repMonth || state.openMonth || curMonth();
     toast(t('Building the report...'), 'ok');
     api('agent_report', { qs: '&month=' + encodeURIComponent(m) + (bdo ? '&bdo=' + encodeURIComponent(bdo) : '') })
       .then(function (d) {
-        if (!xlsxReady()) return;
         if (!(d.rows || []).length) { toast(t('No agents in that scope.'), 'warn'); return; }
         var pc = function (f) { return Math.round((f || 0) * 1000) / 10 + '%'; };
-        var aoa = [];
+        var N = '#,##0', P = '0.0%';
         var scopeLine = d.scope === 'overall'
           ? (d.branchCount + ' ' + t('branches'))
           : String(d.sub || '').replace(/^Branch:\s*/, '').split(', ').join(' + ');
         var netLine = d.scope === 'overall'
           ? (d.bdoCount + ' BDOs  \u00b7  ' + d.vacantCount + ' ' + t('unallocated branches'))
           : ('Network: ' + fmt(d.network.agents) + ' ' + t('agents'));
-        aoa.push([d.title, 'AGENT PERFORMANCE', '', '', '', '', '', '']);
-        aoa.push([String(d.sub || '') + '   |   Data as at ' + d.generated +
-                  '   |   Hardware Supermarkets, CRDB Super Agent', '', '', '', '', '', '', '']);
-        aoa.push(['', '', '', '', '', '', '', '']);
-        aoa.push(['AGENTS', '', 'SERVED', 'VISITED', '', 'ACTIVE', '', '']);
-        aoa.push([d.totals.agents, '', d.totals.served, d.totals.visited, '', d.totals.active, '', '']);
-        aoa.push([scopeLine, '', d.totals.servedFrac, d.totals.visitedFrac, '', d.totals.activeFrac, '', '']);
-        var fracRow = aoa.length;            /* 1-based row of the fractions */
-        aoa.push([netLine, '', d.totals.notServed + ' not served', d.totals.notVisited + ' not visited', '',
-                  d.totals.inactive + ' inactive', '', '']);
+        /* the summary block above the table, as the office knows it */
+        var pre = [
+          { cells: ['AGENTS', '', 'SERVED', 'VISITED', '', 'ACTIVE'], bold: true, fill: XLC.sect },
+          { cells: [d.totals.agents, '', d.totals.served, d.totals.visited, '', d.totals.active],
+            bold: true, fmts: [N, '', N, N, '', N] },
+          { cells: [scopeLine, '', d.totals.servedFrac, d.totals.visitedFrac, '', d.totals.activeFrac],
+            fmts: ['', '', P, P, '', P] },
+          { cells: [netLine, '', d.totals.notServed + ' not served', d.totals.notVisited + ' not visited', '',
+                    d.totals.inactive + ' inactive'] }
+        ];
         if (d.scope !== 'overall') {
-          aoa.push(['', '', 'Network: ' + pc(d.network.servedFrac), 'Network: ' + pc(d.network.visitedFrac), '',
-                    'Network: ' + pc(d.network.activeFrac), '', '']);
+          pre.push({ cells: ['', '', 'Network: ' + pc(d.network.servedFrac), 'Network: ' + pc(d.network.visitedFrac), '',
+                             'Network: ' + pc(d.network.activeFrac)] });
         }
-        aoa.push(['', '', '', '', '', '', '', '']);
-        aoa.push([' ' + d.groupLabel, '', '', '', '', '', '', '']);
+        pre.push({ cells: [] });
+        pre.push({ cells: [d.groupLabel], bold: true, fill: XLC.sect });
         (d.groups || []).forEach(function (g) {
-          aoa.push([g.name + (g.sub ? '  -  ' + g.sub : ''), '',
-                    g.served + ' served  \u00b7  ' + pc(g.servedFrac),
-                    g.visited + ' visited  \u00b7  ' + pc(g.visitedFrac), '',
-                    g.active + ' active  \u00b7  ' + pc(g.activeFrac), '', '']);
-          aoa.push([g.agents + ' agents', '', g.notServed + ' not served', g.notVisited + ' not visited', '',
-                    g.inactive + ' inactive', '', '']);
+          pre.push({ cells: [g.name + (g.sub ? '  -  ' + g.sub : ''), '',
+                             g.served + ' served  \u00b7  ' + pc(g.servedFrac),
+                             g.visited + ' visited  \u00b7  ' + pc(g.visitedFrac), '',
+                             g.active + ' active  \u00b7  ' + pc(g.activeFrac)], bold: true });
+          pre.push({ cells: [g.agents + ' agents', '', g.notServed + ' not served', g.notVisited + ' not visited', '',
+                             g.inactive + ' inactive'] });
         });
-        aoa.push(['', '', '', '', '', '', '', '']);
-        aoa.push(['PRIORITY:  ' + d.priority + ' ' +
-                  t('inactive agents have not been visited. Filter Activeness = INACTIVE and Visiting = NO.'),
-                  '', '', '', '', '', '', '']);
-        aoa.push(['Activeness = ' + d.monthName + ' status. INACTIVE includes agents with no transaction recorded this year.',
-                  '', '', '', '', '', '', '']);
-        aoa.push(['', '', '', '', '', '', '', '']);
-        aoa.push(['No.', 'Agent Acc', 'Agent Name', 'Phone', 'Branch', 'Serving', 'Visiting', 'Activeness']);
-        d.rows.forEach(function (r, i) {
-          aoa.push([i + 1, r.acc, r.name, r.phone, r.branch, r.serving, r.visiting, r.activeness]);
-        });
-        var ws = XLSX.utils.aoa_to_sheet(aoa);
-        /* the three fractions print as percentages, as they do in the sample */
-        ['C', 'D', 'F'].forEach(function (col) {
-          var c = ws[col + fracRow];
-          if (c) c.z = '0.0%';
-        });
-        ws['!cols'] = [{ wch: 30 }, { wch: 18 }, { wch: 34 }, { wch: 15 }, { wch: 18 },
-                       { wch: 13 }, { wch: 10 }, { wch: 12 }];
-        ws['!merges'] = [{ s: { r: 1, c: 0 }, e: { r: 1, c: 7 } }];
-        var wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, String(d.title).slice(0, 28) || 'Report');
+        pre.push({ cells: [] });
+        pre.push({ cells: ['PRIORITY:  ' + d.priority + ' ' +
+                           t('inactive agents have not been visited. Filter Activeness = INACTIVE and Visiting = NO.')],
+                   bold: true });
         var stamp = String(d.generated || '').replace(/\s+/g, '');
-        XLSX.writeFile(wb, (d.scope === 'overall' ? 'OVERALL_OM_Agents_' : (d.bdo + '_Agents_')) + stamp + '.xlsx');
+        xlSave((d.scope === 'overall' ? 'OVERALL_OM_Agents_' : (d.bdo + '_Agents_')) + stamp, [{
+          name: String(d.title).slice(0, 28) || 'Report',
+          title: String(d.title || '') + '  \u2013  AGENT PERFORMANCE',
+          sub: String(d.sub || '') + '   |   Data as at ' + d.generated +
+               '   |   Hardware Supermarkets, CRDB Super Agent',
+          cols: [{ h: 'No.', w: 6, align: 'c' }, { h: 'Agent Acc', w: 18, align: 'c' },
+                 { h: 'Agent Name', w: 34 }, { h: 'Phone', w: 15, align: 'c' },
+                 { h: 'Branch', w: 18, align: 'c' }, { h: 'Serving', w: 13, align: 'c' },
+                 { h: 'Visiting', w: 10, align: 'c' }, { h: 'Activeness', w: 12, align: 'c' }],
+          rows: d.rows.map(function (r, i) {
+            return [i + 1, r.acc, r.name, r.phone, r.branch, r.serving, r.visiting, r.activeness];
+          }),
+          band: true, freeze: 3, pre: pre,
+          notes: ['Activeness = ' + d.monthName +
+                  ' status. INACTIVE includes agents with no transaction recorded this year.'],
+          /* the three words the officer is looking for */
+          cellStyle: function (i, v) {
+            if (i < 5) return null;
+            if (v === 'NO' || v === 'INACTIVE' || v === 'NOT SERVED') return { bold: true, color: XLC.red };
+            if (v === 'YES' || v === 'ACTIVE') return { bold: true, color: XLC.green };
+            return null;
+          }
+        }]);
         toast(fmt(d.rows.length) + ' ' + t('agents in the report'), 'ok');
       })
       .catch(function (e) { toast(e.message, 'err'); });
@@ -6438,7 +6963,6 @@
     pdf.save(name + '.pdf');
   }
   function scorecardXlsx(d) {
-    var wb = XLSX.utils.book_new();
     var used = {};
     var bad = '[]:*?/' + String.fromCharCode(92);
     function sheetName(s) {
@@ -6448,15 +6972,6 @@
       used[n.toLowerCase()] = true;
       return n;
     }
-    function fmtCells(ws, rows, cols, z, onlyNum) {
-      rows.forEach(function (r) {
-        cols.forEach(function (c) {
-          var a = XLSX.utils.encode_cell({ r: r, c: c });
-          if (ws[a] && (!onlyNum || typeof ws[a].v === 'number')) ws[a].z = z;
-        });
-      });
-    }
-    var dateLine = 'Date: ' + d.generated;
     function sumRow(name, branches, o) {
       return [name, branches,
         o.score === null || o.score === undefined ? '' : o.score / 100,
@@ -6467,107 +6982,108 @@
         o.accelTarget, o.accelDone, o.accelTarget ? o.accelDone / o.accelTarget : 0, o.accelTarget - o.accelDone,
         o.woken, o.lost, o.woken - o.lost, o.activeNow, o.inactiveNow];
     }
-    var aoa = [
-      ['HARDWARE SUPERMARKETS – CRDB SUPER AGENT'],
-      ['BDO PERFORMANCE REPORT – ' + String(d.monthName || '').toUpperCase()],
-      [dateLine],
-      [],
-      ['BDO', 'Branch', 'Score', 'Agents', 'Served', 'Served %', 'Not Served', 'Visited', 'Visited %', 'APK Updated',
-       'Float Served',
-       'Accel Target', 'Accel Achieved', 'Accel %', 'Accel Pending',
-       'Inactive to Active', 'Active to Inactive', 'Net Active', 'Active', 'Inactive']
-    ];
-    var first = aoa.length;
-    (d.officers || []).forEach(function (o) { aoa.push(sumRow(o.name, (o.branches || []).join(', '), o)); });
-    aoa.push(sumRow('TOTAL', (d.officers || []).length + ' BDOs', d.totals));
+    /* a share is a share and a count is a count - the sheet says so itself,
+     * so nobody has to format a column by hand (v2.6) */
+    var N = '#,##0', P = '0%';
+    var SUM = [['BDO', 24, ''], ['Branch', 30, ''], ['Score', 10, P], ['Agents', 10, N],
+               ['Served', 10, N], ['Served %', 10, P], ['Not Served', 12, N],
+               ['Visited', 10, N], ['Visited %', 11, P], ['APK Updated', 13, N],
+               ['Float Served', 14, N], ['Accel Target', 13, N], ['Accel Achieved', 15, N],
+               ['Accel %', 10, P], ['Accel Pending', 14, N], ['Inactive to Active', 17, N],
+               ['Active to Inactive', 17, N], ['Net Active', 11, N], ['Active', 10, N], ['Inactive', 10, N]];
+    var rows = (d.officers || []).map(function (o) { return sumRow(o.name, (o.branches || []).join(', '), o); });
+    rows.push(sumRow('TOTAL', (d.officers || []).length + ' BDOs', d.totals));
     if (d.vacant && d.vacant.agents) {
-      aoa.push(sumRow('UNALLOCATED BRANCHES', (d.vacant.branches || []).join(', '),
-                      Object.assign({}, d.vacant, { score: null })));
+      rows.push(sumRow('UNALLOCATED BRANCHES', (d.vacant.branches || []).join(', '),
+                       Object.assign({}, d.vacant, { score: null })));
     }
-    var last = aoa.length;
-    aoa.push([]);
-    if (d.floatFrom) aoa.push([(d.actFromFile ? 'Float served and activeness' : 'Float served') +
+    var notes = [];
+    if (d.floatFrom) notes.push((d.actFromFile ? 'Float served and activeness' : 'Float served') +
       ' from the performance file uploaded ' + d.floatFrom.at + '.' +
-      (d.actFromFile ? ' Activeness compares that file\'s previous-month and this-month columns.' : '')]);
-    /* the weights the scores were made with - the office monthly targets */
+      (d.actFromFile ? ' Activeness compares that file\'s previous-month and this-month columns.' : ''));
     var WN = { serving: 'Served', float: 'Float', visits: 'Visits', apk: 'APK', activeness: 'Activeness', accel: 'Txn Acceleration' };
     var wl = Object.keys(d.weights || {}).filter(function (k) { return Number(d.weights[k]) > 0; })
       .map(function (k) { return (WN[k] || k) + ' ' + d.weights[k] + '%'; });
-    aoa.push([wl.length ? 'Score weights (office monthly targets): ' + wl.join(', ') + '.'
-                        : 'Office monthly target weights are not set for ' + d.monthName + ' - no scores.']);
-    var ws = XLSX.utils.aoa_to_sheet(aoa);
-    var dataRows = []; for (var r = first; r < last; r++) dataRows.push(r);
-    fmtCells(ws, dataRows, [2, 5, 8, 13], '0%', true);
-    fmtCells(ws, dataRows, [10], '#,##0', false);
-    ws['!cols'] = [{ wch: 24 }, { wch: 30 }].concat(aoa[first - 1].slice(2).map(function (h) { return { wch: Math.max(10, h.length + 2) }; }));
-    XLSX.utils.book_append_sheet(wb, ws, sheetName('Summary'));
+    notes.push(wl.length ? 'Score weights (office monthly targets): ' + wl.join(', ') + '.'
+                         : 'Office monthly target weights are not set for ' + d.monthName + ' - no scores.');
+    var sheets = [{
+      name: sheetName('Summary'),
+      title: 'BDO PERFORMANCE REPORT \u2013 ' + String(d.monthName || '').toUpperCase(),
+      sub: 'HARDWARE SUPERMARKETS \u2013 CRDB SUPER AGENT   \u00b7   Date: ' + d.generated,
+      cols: SUM.map(function (c) { return { h: c[0], w: c[1], fmt: c[2], align: c[2] ? 'c' : '' }; }),
+      rows: rows, band: true, freeze: 2, notes: notes,
+      /* the office line, and the branches nobody holds, are not officers */
+      cellStyle: function (i, v, row) {
+        return (row[0] === 'TOTAL' || row[0] === 'UNALLOCATED BRANCHES')
+          ? { bold: true, fill: XLC.sect } : null;
+      }
+    }];
 
     /* one sheet per BDO: his score, then every agent in his branches */
     var per = {};
     (d.rows || []).forEach(function (a) { (per[a.o] = per[a.o] || []).push(a); });
-    var HEAD = ['No.', 'Agent Acc', 'Agent Name', 'Phone', 'Branch', 'Location',
-                'Served', 'Served By', 'Visited', 'APK', 'Float Served',
-                'Status (Start)', 'Status (Now)', 'Change',
-                'Withdraw Target', 'Withdraw Txns', 'Balance', 'Acceleration'];
+    var HEAD = [['No.', 5], ['Agent Acc', 16], ['Agent Name', 30], ['Phone', 14], ['Branch', 16], ['Location', 26],
+                ['Served', 9], ['Served By', 18], ['Visited', 8], ['APK', 6], ['Float Served', 14, N],
+                ['Status (Start)', 13], ['Status (Now)', 13], ['Change', 9],
+                ['Withdraw Target', 15, N], ['Withdraw Txns', 14, N], ['Balance', 9, N], ['Acceleration', 13]];
     function cap(s) { s = String(s || ''); return s ? s.charAt(0) + s.slice(1).toLowerCase() : ''; }
     function agentSheet(title, branchLine, list, o) {
-      var a2 = [[title], [branchLine], ['Month: ' + d.monthName], []];
-      var pctRows = [], numRows = [];
+      var pre = [];
       if (o.scoreKpis) {
         var KN = { serving: 'Served', float: 'Float', visits: 'Visits', apk: 'APK Updated',
                    activeness: 'Inactive to Active', base: 'Base Growth', accel: 'Transaction Acceleration' };
-        a2.push(['KPI', 'Target', 'Achieved', 'Weight', 'Score']);
+        pre.push({ cells: ['KPI', 'Target', 'Achieved', 'Weight', 'Score'], bold: true, fill: XLC.sect });
         Object.keys(o.scoreKpis).forEach(function (k) {
           var q = o.scoreKpis[k];
           if (!Number(q.weight)) return;
-          a2.push([KN[k] || k, Number(q.target) || 0, Number(q.actual) || 0, Number(q.weight) / 100,
-                   q.pct === null || q.pct === undefined ? '' : Number(q.pct) / 100]);
-          pctRows.push(a2.length - 1);
+          pre.push({ cells: [KN[k] || k, Number(q.target) || 0, Number(q.actual) || 0, Number(q.weight) / 100,
+                             q.pct === null || q.pct === undefined ? '' : Number(q.pct) / 100],
+                     fmts: ['', N, N, P, P] });
         });
-        a2.push(['Overall Score', '', '', '', o.score === null || o.score === undefined ? '' : o.score / 100]);
-        pctRows.push(a2.length - 1);
-        a2.push([]);
+        pre.push({ cells: ['Overall Score', '', '', '', o.score === null || o.score === undefined ? '' : o.score / 100],
+                   fmts: ['', '', '', '', P], bold: true });
       } else if (o.agents !== undefined && o.score === undefined) {
         /* unallocated: nobody to score, so just the counts */
-        a2.push(['Agents', o.agents]);
-        a2.push(['Served', o.served]);
-        a2.push(['Visited', o.visited]);
-        a2.push([]);
+        pre.push({ cells: ['Agents', o.agents], fmts: ['', N] });
+        pre.push({ cells: ['Served', o.served], fmts: ['', N] });
+        pre.push({ cells: ['Visited', o.visited], fmts: ['', N] });
       } else {
-        a2.push(['Weights not set for this month.']);
-        a2.push([]);
+        pre.push({ cells: ['Weights not set for this month.'] });
       }
-      var headRow = a2.length;
-      a2.push(HEAD);
-      list.forEach(function (a, i) {
-        var acc = a.wt == null ? '' : (a.wl === 0 ? 'Achieved' : 'Pending');
-        a2.push([i + 1, a.acc, a.name, a.phone, a.branch, a.loc,
-          a.srv ? 'YES' : (a.srvFlag ? 'FLAGGED' : 'NO'), a.srv || a.srvFlag || '',
-          a.vis ? 'YES' : 'NO', a.apk ? 'YES' : 'NO', a.flt || 0,
-          cap(a.a0) || 'No status', cap(a.a1) || 'No status', a.chg === 'WOKEN' ? 'Woken' : a.chg === 'LOST' ? 'Lost' : '',
-          a.wt == null ? '' : a.wt, a.wx == null ? '' : a.wx, a.wl == null ? '' : a.wl, acc]);
-        numRows.push(a2.length - 1);
-      });
-      var s = XLSX.utils.aoa_to_sheet(a2);
-      s['!cols'] = [{ wch: 24 }, { wch: 16 }, { wch: 30 }, { wch: 14 }, { wch: 16 }, { wch: 26 },
-                    { wch: 9 }, { wch: 18 }, { wch: 8 }, { wch: 6 }, { wch: 14 },
-                    { wch: 13 }, { wch: 13 }, { wch: 9 }, { wch: 15 }, { wch: 14 }, { wch: 9 }, { wch: 13 }];
-      fmtCells(s, pctRows, [3, 4], '0%', true);
-      fmtCells(s, pctRows, [1, 2], '#,##0', true);
-      fmtCells(s, numRows, [10], '#,##0', false);
-      s['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: headRow, c: 0 }, e: { r: Math.max(headRow, a2.length - 1), c: HEAD.length - 1 } }) };
-      return s;
+      return {
+        name: sheetName(title), title: title,
+        sub: branchLine + '   \u00b7   Month: ' + d.monthName,
+        cols: HEAD.map(function (h) {
+          return { h: h[0], w: h[1], fmt: h[2] || '', align: (h[2] || h[1] <= 13) ? 'c' : '' };
+        }),
+        rows: list.map(function (a, i) {
+          var acc = a.wt == null ? '' : (a.wl === 0 ? 'Achieved' : 'Pending');
+          return [i + 1, a.acc, a.name, a.phone, a.branch, a.loc,
+            a.srv ? 'YES' : (a.srvFlag ? 'FLAGGED' : 'NO'), a.srv || a.srvFlag || '',
+            a.vis ? 'YES' : 'NO', a.apk ? 'YES' : 'NO', a.flt || 0,
+            cap(a.a0) || 'No status', cap(a.a1) || 'No status', a.chg === 'WOKEN' ? 'Woken' : a.chg === 'LOST' ? 'Lost' : '',
+            a.wt == null ? '' : a.wt, a.wx == null ? '' : a.wx, a.wl == null ? '' : a.wl, acc];
+        }),
+        band: true, freeze: 3, pre: pre,
+        /* NO and Lost in red, YES and Woken in green: the eye finds the work */
+        cellStyle: function (i, v) {
+          if (i < 6 || i > 17) return null;
+          if (v === 'NO' || v === 'Lost' || v === 'Pending') return { bold: true, color: XLC.red };
+          if (v === 'YES' || v === 'Woken' || v === 'Achieved') return { bold: true, color: XLC.green };
+          if (v === 'FLAGGED') return { bold: true, color: XLC.purple };
+          return null;
+        }
+      };
     }
     (d.officers || []).forEach(function (o) {
-      XLSX.utils.book_append_sheet(wb, agentSheet(String(o.name).toUpperCase(),
-        'Branch: ' + ((o.branches || []).join(', ') || '-'), per[o.bdo] || [], o), sheetName(o.name));
+      sheets.push(agentSheet(String(o.name).toUpperCase(),
+        'Branch: ' + ((o.branches || []).join(', ') || '-'), per[o.bdo] || [], o));
     });
     if (per[''] && per[''].length) {
-      XLSX.utils.book_append_sheet(wb, agentSheet('UNALLOCATED BRANCHES',
-        'Branch: ' + ((d.vacant.branches || []).join(', ') || '-'), per[''], d.vacant),
-        sheetName('Unallocated'));
+      sheets.push(agentSheet('UNALLOCATED BRANCHES',
+        'Branch: ' + ((d.vacant.branches || []).join(', ') || '-'), per[''], d.vacant));
     }
-    return wb;
+    return sheets;
   }
 
   /* The month comes from the window's own month box - this panel used to
@@ -6924,11 +7440,8 @@
                  'Approved': (r.approved_at || '').slice(0, 16), 'Paid + POS': (r.paid_at || '').slice(0, 16),
                  'Agent created': (r.done_at || '').slice(0, 16), 'Acc': r.acc, 'Location': r.location };
       });
-      if (!xlsxReady()) return;
-      var ws = XLSX.utils.json_to_sheet(rows);
-      var wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Recruitment pipeline');
-      XLSX.writeFile(wb, 'recruitment_pipeline_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+      xlOne('Recruitment pipeline', rows, 'recruitment_pipeline_' + new Date().toISOString().slice(0, 10),
+            { title: 'RECRUITMENT PIPELINE' });
       toast(d.rows.length + ' recruits exported', 'ok');
     }).catch(function (e) { toast(e.message, 'err'); });
   }
@@ -6941,11 +7454,8 @@
                  'Location': r.physical_location, 'Status now': r.act_current, 'Last month': r.act_prev,
                  'Confirmed by (BDO)': r.bdo, 'Note': r.note, 'Marked on': (r.at || '').slice(0, 16) };
       });
-      if (!xlsxReady()) return;
-      var ws = XLSX.utils.json_to_sheet(rows);
-      var wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Wont return');
-      XLSX.writeFile(wb, 'wont_return_list_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+      xlOne('Wont return', rows, 'wont_return_list_' + new Date().toISOString().slice(0, 10),
+            { title: 'AGENTS REPORTED AS NOT COMING BACK' });
       toast(d.rows.length + ' agents exported', 'ok');
     }).catch(function (e) { toast(e.message, 'err'); });
   }
@@ -6974,11 +7484,8 @@
         Object.keys(r).forEach(function (k) { o[head[k] || k] = r[k]; });
         return o;
       });
-      if (!xlsxReady()) return;
-      var ws = XLSX.utils.json_to_sheet(rows);
-      var wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'BDO ' + d.from + ' to ' + d.to);
-      XLSX.writeFile(wb, 'bdo_report_' + d.from + '_' + d.to + '.xlsx');
+      xlOne('BDO ' + d.from + ' to ' + d.to, rows, 'bdo_report_' + d.from + '_' + d.to,
+            { title: 'BDO REPORT', sub: d.from + '  to  ' + d.to });
       toast(d.rows.length + ' BDOs exported', 'ok');
     }).catch(function (e) { toast(e.message, 'err'); });
   }
@@ -7299,40 +7806,37 @@
     });
   }
   function momxAll() {
-    if (!xlsxReady()) return;
     var d = state._momx;
     if (!d || !(d.rows || []).length) { toast(t('Nothing to download yet'), 'warn'); return; }
-    var wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(momxSheet(d)), 'All months');
-    XLSX.writeFile(wb, 'bdo_monthly_weights_all_' + (d.months[0] || {}).month + '_to_' +
-                       (d.months[d.months.length - 1] || {}).month + '.xlsx');
+    var span = (d.months[0] || {}).month + ' to ' + (d.months[d.months.length - 1] || {}).month;
+    xlOne('All months', momxSheet(d), 'bdo_monthly_weights_all_' + (d.months[0] || {}).month + '_to_' +
+          (d.months[d.months.length - 1] || {}).month,
+          { title: 'EVERY OFFICER, MONTH BY MONTH', sub: span });
     toast(t('Downloaded'), 'ok');
   }
   /* one sheet per month - for handing a single month to one person without
    * cutting the workbook up by hand */
   function momxEach() {
-    if (!xlsxReady()) return;
     var d = state._momx;
     if (!d || !(d.months || []).length) { toast(t('Nothing to download yet'), 'warn'); return; }
-    var wb = XLSX.utils.book_new();
-    d.months.forEach(function (m) {
-      var rows = (d.rows || []).map(function (r) {
+    xlSave('bdo_monthly_weights_by_month', d.months.map(function (m) {
+      return xlAuto(String(m.month), (d.rows || []).map(function (r) {
         var v = r.scores ? r.scores[m.month] : null;
         return { 'BDO': r.name, 'Username': r.bdo, 'Weighted score': v == null ? '' : v,
                  'Targets set': v == null ? 'NO' : 'YES' };
-      });
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), String(m.month));
-    });
-    XLSX.writeFile(wb, 'bdo_monthly_weights_by_month.xlsx');
+      }), { title: 'WEIGHTED SCORES \u2013 ' + m.month,
+            cols: [{ h: 'Weighted score', fmt: '0.0' }],
+            cellStyle: function (i, v) {
+              return i === 3 ? { bold: true, color: v === 'NO' ? XLC.red : XLC.green } : null;
+            } });
+    }));
     toast(d.months.length + ' ' + t('months exported'), 'ok');
   }
   /* the month on the picker below, in full: every KPI, not only the total */
   function momxOne(month) {
-    if (!xlsxReady()) return;
     var m = month || state._fuelMonth || state.openMonth || curMonth();
     toast(t('Building the sheet...'), 'ok');
     api('bdo_performance', { qs: '&month=' + encodeURIComponent(m) }).then(function (d) {
-      if (!xlsxReady()) return;
       var rows = (d.rows || []).map(function (r) {
         var o = { 'BDO': r.name, 'Username': r.bdo,
                   'Weighted score': r.score == null ? '' : r.score,
@@ -7345,9 +7849,12 @@
         return o;
       });
       if (!rows.length) { toast(t('No BDOs found.'), 'warn'); return; }
-      var wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), String(d.month));
-      XLSX.writeFile(wb, 'bdo_monthly_weights_' + d.month + '.xlsx');
+      xlOne(String(d.month), rows, 'bdo_monthly_weights_' + d.month,
+            { title: 'THE OFFICE MONTHLY TARGETS, SCORED', sub: 'Month: ' + d.month,
+              cols: [{ h: 'Weighted score', fmt: '0.0' }],
+              cellStyle: function (i, v) {
+                return i === 3 ? { bold: true, color: v === 'NO' ? XLC.red : XLC.green } : null;
+              } });
       toast(t('Downloaded'), 'ok');
     }).catch(function (e) { toast(e.message, 'err'); });
   }
@@ -7982,9 +8489,9 @@
     if (!d) { toast(t('Load a month first'), 'warn'); return; }
     var LBL = {};
     OFFICE_DEFS.forEach(function (def) { LBL[def.key] = def.label; });
-    if (!xlsxReady()) return;
-    var wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.rows || []).map(function (r) {
+    var when = 'Month: ' + (d.monthName || d.month || '') + (d.station ? '   Station: ' + d.station : '');
+    var sheets = [];
+    sheets.push(xlAuto('Combined', (d.rows || []).map(function (r) {
       return { 'KPI': LBL[r.key] || r.key, 'Weight %': r.weight, 'From file': r.file, 'From field': r.live,
                'Slept (subtracted)': r.lost || 0,
                'Combined': r.total, 'Target': r.target, 'Attainment %': r.pct == null ? '' : r.pct,
@@ -7996,24 +8503,25 @@
       { 'KPI': 'OFFICE SCORE (what the dashboard shows)', 'Weight %': '', 'From file': '', 'From field': '',
         'Slept (subtracted)': '', 'Combined': '', 'Target': '',
         'Attainment %': d.officeAchievement == null ? '' : d.officeAchievement, 'File alone %': '' }
-    ])), 'Combined');
-    if (!xlsxReady()) return;
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.byBdo || []).map(function (b) {
+    ]), { title: 'WHAT THE FILE SAYS AND WHAT THE FIELD SAYS', sub: when,
+          cellStyle: function (i, v, row) {
+            return String(row[0]).indexOf('WEIGHTED AVERAGE') === 0 || String(row[0]).indexOf('OFFICE SCORE') === 0
+              ? { bold: true, fill: XLC.sect } : null;
+          } }));
+    sheets.push(xlAuto('Per BDO', (d.byBdo || []).map(function (b) {
       return { 'BDO': b.name, 'Served': b.served, 'Visit': b.visit, 'APK': b.apk, 'Activeness': b.active,
                'From file': b.file, 'From field': b.live, 'Combined': b.total };
-    })), 'Per BDO');
-    if (!xlsxReady()) return;
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.coverage || []).map(function (c) {
+    }), { title: 'EACH OFFICER\'S TICKS, FILE AND FIELD', sub: when }));
+    sheets.push(xlAuto('Base coverage', (d.coverage || []).map(function (c) {
       return { 'BDO': c.name, 'His round': c.base, 'Served': c.served,
                'Still to serve': c.left, 'Covered %': c.pct == null ? '' : c.pct };
-    })), 'Base coverage');
-    if (!xlsxReady()) return;
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.recruits || []).map(function (r) {
+    }), { title: 'HOW MUCH OF HIS ROUND HE HAS COVERED', sub: when,
+          cols: [{ h: 'Covered %', fmt: '0.0' }] }));
+    sheets.push(xlAuto('Recruitment', (d.recruits || []).map(function (r) {
       return { 'BDO': r.name, 'Forms in app': r.pipeline, 'Became agents': r.became,
                'Submitted to bank': r.bank, 'Total': r.total, 'Note': r.note };
-    })), 'Recruitment');
-    if (!xlsxReady()) return;
-    XLSX.writeFile(wb, 'real_performance_' + (d.month || '') + (d.station ? '_' + d.station : '') + '.xlsx');
+    }), { title: 'NEW AGENTS BROUGHT IN', sub: when }));
+    xlSave('real_performance_' + (d.month || '') + (d.station ? '_' + d.station : ''), sheets);
     toast(t('Downloaded'), 'ok');
   }
 
@@ -8426,18 +8934,14 @@
       aoa.push(line);
     });
 
-    if (!xlsxReady()) return;
-    var ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = [{ wch: 5 }, { wch: 7 }, { wch: 30 }, { wch: 18 }, { wch: 15 },
-                   { wch: 20 }, { wch: 32 }, { wch: 14 }, { wch: 18 }];
-    /* the title block spans the table so it reads as a heading, not a stray cell */
-    ws['!merges'] = [0, 1, 2, 3, 5].map(function (r) {
-      return { s: { r: r, c: 0 }, e: { r: r, c: head.length - 1 } };
-    });
-    if (!xlsxReady()) return;
-    var wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, title.slice(0, 28));
-    XLSX.writeFile(wb, d.bdo + '_' + which.replace('notserved', 'not_served') + '_' + d.month + '.xlsx');
+    xlSave(d.bdo + '_' + which.replace('notserved', 'not_served') + '_' + d.month,
+      [xlFromAoa(title.slice(0, 28), aoa,
+        [{ wch: 5 }, { wch: 7 }, { wch: 30 }, { wch: 18 }, { wch: 15 },
+         { wch: 20 }, { wch: 32 }, { wch: 14 }, { wch: 18 }],
+        { title: 'IMANI SUPERDEALER  -  ' + title, sub: d.name + '   (' + d.bdo + ')   ' + d.month + '   ·   ' + note,
+          cellStyle: function (i, v) {
+            return v === 'NOT SERVED' ? { bold: true, color: XLC.red } : null;
+          } })]);
     toast(t('Downloaded'), 'ok');
   }
   function bandTally(rows) {
@@ -8479,15 +8983,13 @@
     });
   }
   function heReportExcel(d) {
-    if (!xlsxReady()) return;
-    var wb = XLSX.utils.book_new();
+    var when = 'Month: ' + (d.monthName || d.month || '') + (d.station ? '   Station: ' + d.station : '');
     /* summary first: who is sitting on the most untouched money */
-    if (!xlsxReady()) return;
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.officers || []).map(function (p) {
+    var sheets = [xlAuto('Summary', (d.officers || []).map(function (p) {
       return { 'BDO': p.name, 'Username': p.bdo, 'High earners in round': p.total,
                'Served': p.servedCount, 'NOT served': p.leftCount,
                'Covered %': p.total ? Math.round(p.servedCount / p.total * 100) : '' };
-    })), 'Summary');
+    }), { title: 'HIGH EARNERS - WHO IS SITTING ON THE MONEY', sub: when })];
     /* one sheet per officer: the untouched ones first, then the served */
     var used = {};
     (d.officers || []).forEach(function (p) {
@@ -8500,12 +9002,17 @@
       var i = 2; var base = nm;
       while (used[nm.toLowerCase()]) nm = base.slice(0, 26) + ' ' + (i++);
       used[nm.toLowerCase()] = true;
-      if (!xlsxReady()) return;
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), nm);
+      sheets.push(xlAuto(nm, rows, {
+        title: String(p.name || p.bdo).toUpperCase(), sub: when,
+        /* not served, in red: that is the whole list */
+        cellStyle: function (i, v) {
+          return v === 'NOT SERVED' ? { bold: true, color: XLC.red }
+               : (v === 'SERVED' ? { bold: true, color: XLC.green } : null);
+        }
+      }));
     });
-    if (!xlsxReady()) return;
-    XLSX.writeFile(wb, 'high_earners_' + (d.bdo ? d.bdo + '_' : 'team_') + d.month +
-                       (d.station ? '_' + d.station : '') + '.xlsx');
+    xlSave('high_earners_' + (d.bdo ? d.bdo + '_' : 'team_') + d.month +
+           (d.station ? '_' + d.station : ''), sheets);
     toast(t('Downloaded'), 'ok');
   }
   function heReportWord(d) {
@@ -8639,18 +9146,18 @@
   function bdosDownload() {
     var d = state._bdos;
     if (!d) { toast(t('Load a month first'), 'warn'); return; }
-    if (!xlsxReady()) return;
-    var wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.rows || []).map(function (r) {
+    var rows = (d.rows || []).map(function (r) {
       return { 'BDO': r.name, 'Username': r.bdo, 'Base': r.base, 'Served': r.served,
                'Still to serve': r.left, 'Covered %': r.coverage == null ? '' : r.coverage,
                'High earners': r.he, 'HE served': r.heServed, 'HE untouched': r.heLeft,
                'A left': r.bandsLeft.A, 'B left': r.bandsLeft.B, 'C left': r.bandsLeft.C,
                'D left': r.bandsLeft.D, 'E left': r.bandsLeft.E,
                'Weighted score': r.score == null ? '' : r.score, 'Flags': r.flags };
-    })), 'BDOs');
-    if (!xlsxReady()) return;
-    XLSX.writeFile(wb, 'bdo_window_' + (d.month || '') + (d.station ? '_' + d.station : '') + '.xlsx');
+    });
+    xlOne('BDOs', rows, 'bdo_window_' + (d.month || '') + (d.station ? '_' + d.station : ''),
+          { title: 'EVERY OFFICER, SIDE BY SIDE',
+            sub: 'Month: ' + (d.monthName || d.month || '') + (d.station ? '   Station: ' + d.station : ''),
+            cols: [{ h: 'Covered %', fmt: '0.0' }, { h: 'Weighted score', fmt: '0.0' }] });
     toast(t('Downloaded'), 'ok');
   }
 
@@ -8764,16 +9271,15 @@
     var d = state._flags;
     if (!d) { toast(t('Load a month first'), 'warn'); return; }
     var KL = { served: 'Served', visit: 'Visit', apk: 'APK', active: 'Activeness' };
-    if (!xlsxReady()) return;
-    var wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((d.grid || []).map(function (g) {
+    var sheets = [xlAuto('Summary', (d.grid || []).map(function (g) {
       return { 'BDO': g.bdo,
                'Served OK': g.served.m, 'Served FLAG': g.served.f,
                'Visit OK': g.visit.m, 'Visit FLAG': g.visit.f,
                'APK OK': g.apk.m, 'APK FLAG': g.apk.f,
                'Active OK': g.active.m, 'Active FLAG': g.active.f,
                'Total matched': g.matched, 'Total flagged': g.flagged };
-    })), 'Summary');
+    }), { title: 'WHAT THE FILE CONFIRMED, AND WHAT IT DID NOT',
+          sub: 'Month: ' + (d.monthName || d.month || '') })];
     /* group rows per BDO */
     var perBdo = {};
     (d.flags || []).forEach(function (r) { (perBdo[r.bdo] = perBdo[r.bdo] || { f: [], m: [] }).f.push(r); });
@@ -8795,11 +9301,14 @@
       var base = name, i = 2;
       while (used[name.toLowerCase()]) name = base.slice(0, 25) + ' ' + (i++);
       used[name.toLowerCase()] = true;
-      if (!xlsxReady()) return;
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), name);
+      sheets.push(xlAuto(name, rows, {
+        title: String(b).toUpperCase(), sub: 'Month: ' + (d.monthName || d.month || ''),
+        cellStyle: function (i, v) {
+          return i === 0 ? { color: v === 'FLAG' ? XLC.red : XLC.green, bold: true } : null;
+        }
+      }));
     });
-    if (!xlsxReady()) return;
-    XLSX.writeFile(wb, 'flags_' + (d.month || '') + '.xlsx');
+    xlSave('flags_' + (d.month || ''), sheets);
     toast(t('Flags workbook downloaded - one sheet per BDO'), 'ok');
   }
   /* live client-side filter over the flags list */

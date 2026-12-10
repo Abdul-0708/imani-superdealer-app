@@ -5,6 +5,61 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.6.0 — 2026-12-10 · The office's two workbooks, and one format for every Excel
+
+### The two files the office used to build by hand
+- **Agent withdraw progress, by BDO** (Downloads → Agents and lists): every agent the campaign has
+  given a target - account, name, branch, the officer who holds his branch, TNX GIVEN, TNX ACHIEVED,
+  TNX REMAINED, BONUS (TSHS) and % ACHIEVED - with a **bar down the last column**, so the sheet shows
+  at a glance who is close and who has not started. TNX REMAINED and % ACHIEVED are **live formulas**:
+  edit a figure in Excel and the sheet keeps up.
+- **Inactive and at-risk agents, by BDO**: one sheet for the office, then **one sheet per officer**
+  and UN-ALLOCATED, with SN, account, name, mobile, branch, BDO, last month's status, LAST TNX DATE,
+  DAYS WITHOUT TNX, CATEGORY, SERVED and VISITED. Every row carries its category's colour -
+  **STILL INACTIVE** red, **AT RISK** purple, **TURNED INACTIVE** green, **NO RECORD** grey - and
+  NOT SERVED / NOT VISITED print in red.
+- **AT RISK is the office's own rule**: an agent still active who, by the end of the month, will have
+  gone **30 days without a transaction**. The line is drawn 30 days back from the last day of the
+  month, so he appears while there is still time to go and see him.
+- **STILL INACTIVE** was inactive last month and still is; **TURNED INACTIVE** was active and has
+  gone; **NO RECORD** is an agent nobody has a status or a transaction date for. Where nothing is
+  known the sheet prints a dash - never a zero.
+
+### Two columns the files already had and the app was reading past
+- **BONUS (TSHS)** is read off the performance or baseline file (`Bonus`, `BONUS (TSHS)`, `Expected
+  Bonus`...) and kept per agent. A file without the column changes nothing and the report prints a
+  dash.
+- **LAST TNX DATE** is read off the file where it has it (`Last Transaction Date`, `LAST TNX DATE`...),
+  and where it does not, the **bank's own daily files** answer instead - whichever day is the later
+  one wins. Excel hands dates over as serial numbers; both shapes are understood, and `03-11-2026` is
+  read as the third of November, the way it is written here.
+- Schema **v42**: `service_history.bonus`, `agents.bonus_base`, `agents.last_txn`, `agents.last_txn_src`.
+
+### One format for every Excel in the system
+- The app now **writes its own workbooks** - navy wrapped headers, banded rows, thin borders, column
+  widths set for print, a filter on the header, the header and first columns frozen, numbers with
+  thousands, real dates, percentages as percentages - and no longer asks the spreadsheet library to
+  write anything.
+- **All 23** Excel downloads were moved onto it: the live board, unserved agents, the CRDB daily
+  workbook and the per-BDO ZIP, acceleration ticks, follow-up, high earners (both reports), every
+  agent, the activeness sweep, locations, the agent report, the **BDO performance report**, the
+  recruitment pipeline, won't-return, the date-range report, the monthly weights (three of them),
+  the combined board, the officer lists, and the flags workbook.
+- Because nothing is written by the library any more, **a download no longer depends on reaching
+  cdnjs**: the only thing the library is still needed for is reading an uploaded file.
+- Where a sheet has a heading inside the table (the high-earner bands), the heading now spans the
+  table instead of sitting in one cell; where a report has a block above its table (a score
+  breakdown, a day's totals), the block is laid out as its own small table.
+
+### The picker, fixed
+- In the Downloads window, the item picker's tick box and weight box were each claiming 120px of a
+  264px card and leaving the name none, so the words ran under the box. Every control in a card now
+  states its own minimum width, and the cards are wider.
+
+Schema **v42** (applied automatically). APP_VERSION 2.6.0, assets v125.
+
+---
+
 ## v2.5.0 — 2026-12-10 · One window for every file, and the bank's day in Swahili
 
 ### Downloads: the only place anything leaves the app

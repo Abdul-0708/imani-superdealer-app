@@ -2434,8 +2434,13 @@ try {
           physical_location = IF(? = "", physical_location, ?), partner = ?, station = IF(? = "", station, ?) WHERE id = ?');
       $insSvc = db()->prepare('INSERT INTO service_history
           (agent_id, bdo, month, week, date, time, odk, apk, float_served, activeness, sa_commission, served_status,
-           wd_target, wd_txn, campaign, source, upload_id, act_prev, act_cur)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, "weekly", ?, ?, ?)');
+           wd_target, wd_txn, bonus, campaign, source, upload_id, act_prev, act_cur)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, "weekly", ?, ?, ?)');
+      /* the campaign bonus and the last day he transacted, where the file
+       * carries them: written on the agent so every month can read them (v2.6) */
+      $updBonus = db()->prepare('UPDATE agents SET bonus_base = ? WHERE id = ?');
+      $updLastTx = db()->prepare('UPDATE agents SET last_txn = ?, last_txn_src = "file"
+                                   WHERE id = ? AND (last_txn IS NULL OR last_txn < ?)');
       /*
        * WHAT KIND OF FILE IS THIS?
        *
@@ -2790,6 +2795,15 @@ try {
         if ($mode === 'fixed' && $r['wd_target'] > 0) {
           try { $updWdBase->execute(array($r['wd_target'], $month, $id)); } catch (Exception $e) { /* v31 not applied yet */ }
         }
+        /* The bonus and the last transaction date ride on ANY file that
+         * carries them - baseline, performance or locations - because they
+         * describe the agent and not the week's work (v2.6). */
+        if ($r['bonus'] > 0) {
+          try { $updBonus->execute(array($r['bonus'], $id)); } catch (Exception $e) { /* v42 not applied yet */ }
+        }
+        if ($r['last_txn'] !== '') {
+          try { $updLastTx->execute(array($r['last_txn'], $id, $r['last_txn'])); } catch (Exception $e) { /* v42 not applied yet */ }
+        }
 
         $agents++;
         /* PRIORITY MODE is a DATABASE SEED, not performance: it only creates or
@@ -2825,7 +2839,7 @@ try {
         if ($r['served'] === 'SERVED') $served++;
         $insSvc->execute(array($id, $key, $month, $week, date('Y-m-d'), date('H:i'),
                                $r['visit'], $r['apk_yes'] ? 'YES' : 'NO', $r['float'], $r['activeness'], $r['sa'], $r['served'],
-                               $r['wd_target'], $r['wd_txn'], $r['campaign'], $uploadId,
+                               $r['wd_target'], $r['wd_txn'], $r['bonus'], $r['campaign'], $uploadId,
                                /* both activeness columns, as the file has them (v34) */
                                $r['act_prev'], $r['act_cur']));
         /* In his round if the file NAMES him beside the agent - the portfolio
@@ -6120,6 +6134,28 @@ try {
      * without the agent lists: what the Downloads window draws the till
      * picture and its workbook from, for any month that has a file.
      */
+    /*
+     * THE TWO OFFICE WORKBOOKS (v2.6). Both were built by hand in Excel every
+     * month out of figures this app already holds: the campaign targets, the
+     * bonus, each agent's activeness and the bank's own daily files. The rows
+     * are assembled here and dressed into a workbook in the browser.
+     */
+    case 'accel_sheet': {
+      $u = require_auth(); require_officer_view($u);
+      $month = preg_match('/^\d{4}-\d{2}$/', (string)($_GET['month'] ?? '')) ? $_GET['month'] : open_month();
+      $out = accel_sheet_build($u, $month);
+      audit($u['id'], 'accel_sheet', count($out['rows']) . ' agents, ' . $month);
+      respond($out);
+    }
+
+    case 'inactive_sheet': {
+      $u = require_auth(); require_officer_view($u);
+      $month = preg_match('/^\d{4}-\d{2}$/', (string)($_GET['month'] ?? '')) ? $_GET['month'] : open_month();
+      $out = inactive_sheet_build($u, $month);
+      audit($u['id'], 'inactive_sheet', count($out['rows']) . ' agents, ' . $month);
+      respond($out);
+    }
+
     case 'till_report': {
       $u = require_auth();
       /* the whole office's tills on one sheet: the office's, not the field's */

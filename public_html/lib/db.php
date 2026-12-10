@@ -518,6 +518,37 @@ function upgrade_schema($pdo) {
     schema_v41_apply($pdo);
     $pdo->prepare('UPDATE app_settings SET value = "41" WHERE name = "schema_version"')->execute();
   }
+  if ($ver < 42) {
+    schema_v42_apply($pdo);
+    $pdo->prepare('UPDATE app_settings SET value = "42" WHERE name = "schema_version"')->execute();
+  }
+}
+
+/*
+ * v42: THE BONUS AND THE LAST TRANSACTION DATE.
+ *
+ * Two columns the office works with every month and the app had nowhere to
+ * put. The withdraw campaign pays a BONUS per agent, and the inactive list
+ * turns on the LAST DAY HE TRANSACTED - both of them sit in the files that
+ * are already uploaded here and were being read past.
+ *
+ * Neither is required: a file without them changes nothing, and a report
+ * prints a dash where there is no figure. A file with them fills them in
+ * for good, so the two workbooks come out of the system complete.
+ *
+ * last_txn carries where it came from - 'file' for the office's own column,
+ * 'crdb' for the bank's daily files - because the bank's files only go back
+ * to the day CRDB Daily went live and the office's column goes back further.
+ */
+function schema_v42_apply($pdo) {
+  foreach (array(
+    "ALTER TABLE service_history ADD COLUMN bonus BIGINT NOT NULL DEFAULT 0",
+    "ALTER TABLE agents ADD COLUMN bonus_base BIGINT NOT NULL DEFAULT 0",
+    "ALTER TABLE agents ADD COLUMN last_txn DATE NULL",
+    "ALTER TABLE agents ADD COLUMN last_txn_src VARCHAR(8) NOT NULL DEFAULT ''"
+  ) as $sql) {
+    try { $pdo->exec($sql); } catch (Exception $e) { /* already there */ }
+  }
 }
 
 /*

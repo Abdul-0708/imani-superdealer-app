@@ -10,7 +10,7 @@ date_default_timezone_set('Africa/Dar_es_Salaam');
 /* Bumped with every release. The browser compares it against its own copy and
  * warns loudly if only SOME files were uploaded (the classic half-deploy that
  * makes buttons mysteriously stop working). */
-define('APP_VERSION', '2.5.0');
+define('APP_VERSION', '2.6.0');
 ini_set('display_errors', '0');
 
 function respond($data, $status = 200) {
@@ -1977,6 +1977,37 @@ function pick_month_col($row, $month, $needle) {
   return count($candidates) ? $candidates[count($candidates) - 1] : '';
 }
 
+/*
+ * A DATE OUT OF A SPREADSHEET. Excel hands a date over as a number of days
+ * since 1899-12-30 when the cell is a real date, and as whatever the typist
+ * wrote when it is text. Both arrive here; both come out as Y-m-d, and
+ * anything unreadable comes out empty rather than as a wrong day.
+ */
+function excel_ymd($v) {
+  if ($v === null) return '';
+  if (is_numeric($v)) {
+    $n = (float)$v;
+    if ($n < 20000 || $n > 80000) return '';          /* not a date: 1954..2119 */
+    $ts = ($n - 25569) * 86400;                       /* 25569 = 1970-01-01 */
+    return gmdate('Y-m-d', (int)round($ts));
+  }
+  $t = trim((string)$v);
+  if ($t === '') return '';
+  if (preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $t, $m)) return $m[1] . '-' . $m[2] . '-' . $m[3];
+  $t = str_replace('/', '-', $t);
+  /* 03-11-2026 is the THIRD OF NOVEMBER - that is how a date is written here.
+   * strtotime() would read it the American way the moment there is a slash in
+   * it, so this one case is taken apart by hand and never guessed. */
+  if (preg_match('/^(\d{1,2})-(\d{1,2})-(\d{4})$/', $t, $m)) {
+    $d = (int)$m[1]; $mo = (int)$m[2]; $y = (int)$m[3];
+    return checkdate($mo, $d, $y) ? sprintf('%04d-%02d-%02d', $y, $mo, $d) : '';
+  }
+  $ts = strtotime($t);                    /* 3-Nov-2026, 3 November 2026, ... */
+  if ($ts === false) return '';
+  $y = (int)date('Y', $ts);
+  return ($y < 2000 || $y > 2100) ? '' : date('Y-m-d', $ts);
+}
+
 function parse_weekly_row($row, $month = '') {
   $idx = row_index($row);
   $acc = trim((string)pick($idx, array('AGENT ACC','Agent Account','account','accountnumber','acc','agentacc')));
@@ -2019,6 +2050,17 @@ function parse_weekly_row($row, $month = '') {
     'wd_txn' => num(pick($idx, kpi_cols_for($month, 'accel_txn',
                    array('Withdraw transactions','Withdraw Transactions','withdrawtransactions','Withdraw transaction')))),
     'campaign' => mb_substr(trim((string)pick($idx, array('Campaign status','Campaign Status','campaignstatus','campaign'))), 0, 32),
+    /* What the campaign pays him if he finishes. The app invents no bonus:
+     * this is the office's own column, and a file without it leaves the
+     * figure where it was (v2.6). */
+    'bonus' => num(pick($idx, array('Bonus','BONUS','Bonus (TSHS)','Bonus (TZS)','bonustshs','bonustzs',
+                                    'Expected Bonus','expectedbonus','Bonus Amount','bonusamount','bonus'))),
+    /* The last day the agent actually transacted. The bank's daily files only
+     * reach back to the day CRDB Daily went live, so where the office's own
+     * file carries this column it is the better answer (v2.6). */
+    'last_txn' => excel_ymd(pick($idx, array('Last Transaction Date','LAST TNX DATE','Last Tnx Date','lasttransactiondate',
+                                             'lasttxndate','Last Txn Date','Last Transaction','lasttransaction',
+                                             'Last Trx Date','lasttrxdate','lasttnxdate'))),
     'location' => trim((string)pick($idx, array('Physical Location','location','shop','sehemu'))),
     'partner' => yesno(pick($idx, array('Partner','partnerserved','ispartner'))) === 'YES' ? 1 : 0,
     'bdo' => trim((string)pick($idx, array('BDO','Officer','Assigned BDO','bdoname','fieldofficer','bdoassigned'))),
@@ -3106,4 +3148,191 @@ function station_scope_raw($user) {
    */
   $own = strtoupper(trim((string)(isset($user['station']) ? $user['station'] : '')));
   return $own !== '' ? $own : strtoupper(trim(setting_get('home_station', 'ARUSHA')));
+}
+
+/* ================= THE TWO OFFICE WORKBOOKS (v2.6) ====================
+ *
+ * The withdraw campaign and the inactive list are the two files the office
+ * builds by hand every month. Both are already in here - the targets come
+ * off the performance file, the statuses off the baseline, the transactions
+ * off the bank's own daily files - so both are built here and come out of
+ * Downloads finished.
+ */
+
+/* every officer's display name, by username */
+function user_names_map() {
+  $n = array();
+  foreach (db()->query('SELECT username, name FROM users')->fetchAll() as $r) $n[$r['username']] = $r['name'];
+  return $n;
+}
+/* Who holds each agent this month: his branch's officer first - the office's
+ * own decision - then whoever served him, then his base row. */
+function agent_owner_map($month) {
+  $own = array();
+  $bq = db()->prepare('SELECT agent_id, bdo FROM base WHERE month = ?');
+  $bq->execute(array($month));
+  foreach ($bq->fetchAll() as $r) $own[(int)$r['agent_id']] = $r['bdo'];
+  $sq = db()->prepare('SELECT agent_id, bdo FROM agent_month_kpi WHERE month = ? AND kpi = "served"');
+  $sq->execute(array($month));
+  foreach ($sq->fetchAll() as $r) $own[(int)$r['agent_id']] = $r['bdo'];
+  return $own;
+}
+/* the officer a row belongs to, or '' for nobody */
+function row_owner($branch, $agentId, $own) {
+  $b = branch_owner($branch);
+  if ($b !== '') return $b;
+  $b = isset($own[$agentId]) ? $own[$agentId] : '';
+  return ($b === 'unassigned' || $b === 'partners') ? '' : $b;
+}
+
+/* The campaign bonus per agent: the newest file of the month that carried
+ * one, else the figure standing on the agent. */
+function bonus_map($month) {
+  $out = array();
+  try {
+    $q = db()->prepare("SELECT s.agent_id, s.bonus b FROM service_history s
+                        JOIN (SELECT agent_id, MAX(id) mid FROM service_history
+                              WHERE month = ? AND bonus > 0 GROUP BY agent_id) m ON m.mid = s.id");
+    $q->execute(array($month));
+    foreach ($q->fetchAll() as $r) $out[(int)$r['agent_id']] = (int)$r['b'];
+  } catch (Exception $e) { /* v42 not applied yet */ }
+  try {
+    foreach (db()->query('SELECT id, bonus_base FROM agents WHERE bonus_base > 0')->fetchAll() as $r) {
+      $id = (int)$r['id'];
+      if (!isset($out[$id])) $out[$id] = (int)$r['bonus_base'];
+    }
+  } catch (Exception $e) { /* v42 not applied yet */ }
+  return $out;
+}
+
+/*
+ * THE LAST DAY EACH AGENT TRANSACTED, from both places that know.
+ *
+ * The office's own file carries the column where it has it, and it reaches
+ * back before this app did. The bank's daily files only start the day CRDB
+ * Daily went live, but from that day they are exact. Whichever is the later
+ * day wins, and the row says which one it was.
+ */
+function last_txn_map() {
+  $out = array();
+  try {
+    $q = db()->query("SELECT id, acc, DATE_FORMAT(last_txn, '%Y-%m-%d') d FROM agents WHERE last_txn IS NOT NULL");
+    foreach ($q->fetchAll() as $r) $out[(int)$r['id']] = array('d' => (string)$r['d'], 'src' => 'file');
+  } catch (Exception $e) { /* v42 not applied yet */ }
+  try {
+    $bank = array();
+    foreach (db()->query("SELECT acc, MAX(day) d FROM crdb_daily WHERE vol > 0 GROUP BY acc")->fetchAll() as $r) {
+      $bank[(string)$r['acc']] = (string)$r['d'];
+    }
+    if ($bank) {
+      foreach (db()->query('SELECT id, acc FROM agents')->fetchAll() as $r) {
+        $id = (int)$r['id'];
+        $d = isset($bank[(string)$r['acc']]) ? $bank[(string)$r['acc']] : '';
+        if ($d === '') continue;
+        if (!isset($out[$id]) || $d > $out[$id]['d']) $out[$id] = array('d' => $d, 'src' => 'crdb');
+      }
+    }
+  } catch (Exception $e) { /* no bank files yet */ }
+  return $out;
+}
+
+/* AGENT WITHDRAW PROGRESS: every agent the campaign has given a target. */
+function accel_sheet_build($u, $month) {
+  $accel = accel_map($month, null);
+  $own = agent_owner_map($month);
+  $names = user_names_map();
+  $bonus = bonus_map($month);
+  $station = station_scope($u);
+  $rows = array();
+  $q = db()->query('SELECT id, acc, name, branch, station FROM agents ORDER BY name, acc');
+  foreach ($q->fetchAll() as $r) {
+    $id = (int)$r['id'];
+    if (!isset($accel[$id])) continue;
+    if ($station !== '' && strtoupper((string)$r['station']) !== $station) continue;
+    $b = row_owner($r['branch'], $id, $own);
+    $rows[] = array(
+      'acc' => (string)$r['acc'], 'name' => (string)$r['name'], 'branch' => (string)$r['branch'],
+      'bdo' => $b, 'bdoName' => $b === '' ? 'UN-ALLOCATED' : strtoupper(isset($names[$b]) ? $names[$b] : $b),
+      'target' => (int)$accel[$id]['target'], 'txn' => (int)$accel[$id]['txn'],
+      'bonus' => isset($bonus[$id]) ? (int)$bonus[$id] : 0
+    );
+  }
+  $done = 0; $tTarget = 0; $tTxn = 0; $tBonus = 0;
+  foreach ($rows as $r) {
+    $tTarget += $r['target']; $tTxn += $r['txn']; $tBonus += $r['bonus'];
+    if ($r['txn'] >= $r['target']) $done++;
+  }
+  return array('month' => $month, 'monthName' => date('F Y', strtotime($month . '-01')), 'generated' => date('j M Y, H:i'),
+               'rows' => $rows, 'done' => $done,
+               'totals' => array('target' => $tTarget, 'txn' => $tTxn, 'bonus' => $tBonus),
+               'hasBonus' => $tBonus > 0);
+}
+
+/*
+ * INACTIVE AND AT-RISK AGENTS.
+ *
+ * AT RISK is the office's own rule: an agent still ACTIVE who, by the end of
+ * this month, will have gone 30 days without a transaction. So the line is
+ * drawn 30 days back from the last day of the month, and everyone whose last
+ * transaction is on or before it is on the list while there is still time to
+ * go and see him.
+ */
+function inactive_sheet_build($u, $month) {
+  $own = agent_owner_map($month);
+  $names = user_names_map();
+  $last = last_txn_map();
+  $station = station_scope($u);
+  $monthEnd = date('Y-m-t', strtotime($month . '-01'));
+  $cut = date('Y-m-d', strtotime($monthEnd . ' -30 days'));
+  $today = date('Y-m-d');
+  $asOf = $today > $monthEnd ? $monthEnd : $today;
+
+  $served = array(); $visited = array();
+  $kq = db()->prepare('SELECT agent_id, kpi FROM agent_month_kpi WHERE month = ? AND kpi IN ("served","visit")');
+  $kq->execute(array($month));
+  foreach ($kq->fetchAll() as $r) {
+    if ($r['kpi'] === 'served') $served[(int)$r['agent_id']] = true; else $visited[(int)$r['agent_id']] = true;
+  }
+
+  $rows = array(); $tally = array();
+  $q = db()->query('SELECT id, acc, name, phone, branch, station, act_current, act_prev FROM agents ORDER BY branch, name');
+  foreach ($q->fetchAll() as $r) {
+    $id = (int)$r['id'];
+    if ($station !== '' && strtoupper((string)$r['station']) !== $station) continue;
+    $now = strtoupper(trim((string)$r['act_current']));
+    $prev = strtoupper(trim((string)$r['act_prev']));
+    $lt = isset($last[$id]) ? $last[$id]['d'] : '';
+    $quiet = $lt !== '' && $lt <= $cut;
+    $cat = '';
+    if ($now === 'INACTIVE') $cat = ($prev === 'INACTIVE') ? 'STILL INACTIVE' : 'TURNED INACTIVE';
+    elseif ($lt === '' && $now === '') $cat = 'NO RECORD';
+    elseif ($quiet) $cat = 'AT RISK';
+    if ($cat === '') continue;
+    $b = row_owner($r['branch'], $id, $own);
+    $days = $lt === '' ? null : (int)floor((strtotime($asOf) - strtotime($lt)) / 86400);
+    $rows[] = array(
+      'acc' => (string)$r['acc'], 'name' => (string)$r['name'], 'phone' => (string)$r['phone'],
+      'branch' => (string)$r['branch'],
+      'bdo' => $b, 'bdoName' => $b === '' ? 'UN-ALLOCATED' : strtoupper(isset($names[$b]) ? $names[$b] : $b),
+      'prevStatus' => $prev === '' ? '-' : $prev, 'nowStatus' => $now === '' ? '-' : $now,
+      'lastTxn' => $lt, 'lastSrc' => $lt === '' ? '' : $last[$id]['src'],
+      'days' => $days, 'category' => $cat,
+      'served' => isset($served[$id]), 'visited' => isset($visited[$id])
+    );
+    $tally[$cat] = (isset($tally[$cat]) ? $tally[$cat] : 0) + 1;
+  }
+  /* The office reads this list a category at a time, and inside a category
+   * the oldest silence first. Same order on every sheet. */
+  usort($rows, function ($a, $b) {
+    if ($a['category'] !== $b['category']) return strcmp($a['category'], $b['category']);
+    if ($a['branch'] !== $b['branch']) return strcmp($a['branch'], $b['branch']);
+    $ad = $a['lastTxn'] === '' ? '9999' : $a['lastTxn'];
+    $bd = $b['lastTxn'] === '' ? '9999' : $b['lastTxn'];
+    if ($ad !== $bd) return strcmp($ad, $bd);
+    return strcmp($a['name'], $b['name']);
+  });
+  $prevMonth = date('M', strtotime($month . '-01 -1 month'));
+  return array('month' => $month, 'monthName' => date('F Y', strtotime($month . '-01')), 'generated' => date('j M Y, H:i'),
+               'prevLabel' => strtoupper($prevMonth) . ' STATUS', 'asOf' => $asOf, 'cut' => $cut,
+               'rows' => $rows, 'tally' => $tally);
 }
