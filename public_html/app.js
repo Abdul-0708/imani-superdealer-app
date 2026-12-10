@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.6.0';
+  var APP_VERSION = '2.6.1';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -737,6 +737,12 @@
     'Everyone who has gone inactive, and everyone still active who will have been 30 days without a transaction by the end of the month. One sheet for the office, then one per officer.':
       'Kila aliyeacha kufanya kazi, na kila anayeendelea lakini ifikapo mwisho wa mwezi atakuwa amekaa siku 30 bila muamala. Jedwali moja la ofisi, kisha moja kwa kila ofisa.',
     'No withdraw targets yet this month': 'Hakuna malengo ya withdraw mwezi huu bado',
+    /* the bank's file is not overruled by the weekly file (v2.6.1) */
+    "The bank's own file stands": 'Faili la benki lenyewe linasimama',
+    'served ticks this file does not show were kept - CRDB shows those agents transacting this month.':
+      'alama za kuhudumia ambazo faili hili halionyeshi zimehifadhiwa - CRDB inaonyesha wakala hao wamefanya miamala mwezi huu.',
+    "more agents were marked served from the bank's file.":
+      'wakala wengine wameandikwa wamehudumiwa kutoka faili la benki.',
     'Follow-up list of one officer': 'Orodha ya ufuatiliaji ya ofisa mmoja',
     'What he lost, what he has not visited and what is still short of its withdraw target.':
       'Aliowapoteza, ambao hajawatembelea, na ambao hawajafikia lengo la withdraw.',
@@ -7269,6 +7275,14 @@
           .filter(function (p) { return kc[p[0]]; })
           .map(function (p) { return fmt(kc[p[0]]) + ' ' + p[1]; }).join(', ') +
         '. ' + t('Erasing this upload puts them back.') + '</div>';
+    }
+    /* v2.6.1: what the bank's own daily file answered for */
+    if (d.bankKept || d.bankCredited) {
+      s += '<div class="note" style="margin-top:6px"><span class="pill ok">' +
+        t("The bank's own file stands") + '</span> ' +
+        (d.bankKept ? fmt(d.bankKept) + ' ' + t('served ticks this file does not show were kept - CRDB shows those agents transacting this month.') + ' ' : '') +
+        (d.bankCredited ? fmt(d.bankCredited) + ' ' + t('more agents were marked served from the bank\'s file.') : '') +
+        '</div>';
     }
     /* v1.97: the acceleration ticks, checked against this file */
     var ak = d.accelChecked;

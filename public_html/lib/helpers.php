@@ -10,7 +10,7 @@ date_default_timezone_set('Africa/Dar_es_Salaam');
 /* Bumped with every release. The browser compares it against its own copy and
  * warns loudly if only SOME files were uploaded (the classic half-deploy that
  * makes buttons mysteriously stop working). */
-define('APP_VERSION', '2.6.0');
+define('APP_VERSION', '2.6.1');
 ini_set('display_errors', '0');
 
 function respond($data, $status = 200) {
@@ -333,6 +333,29 @@ function set_agent_location($agentId, $loc, $username, $isNew = false) {
  * mark, so the bank's serves reach his performance either way.
  * Returns array(credited, not in the agent list). A closed month is left alone.
  */
+/*
+ * THE AGENTS THE BANK'S OWN FILE SHOWS TRANSACTING THIS MONTH.
+ *
+ * CRDB's daily file is the bank's record of money that actually moved. The
+ * office's weekly performance file is one week's paperwork, and it does not
+ * list everything the bank saw - a different window, a branch filled in late,
+ * an agent served on a day the file does not cover.
+ *
+ * So where the two disagree about SERVED, the bank's file stands: a serve the
+ * bank shows is never taken off because a weekly file is silent about the
+ * agent, and the officer is never accused over it (v2.6.1).
+ */
+function crdb_served_ids($month) {
+  $out = array();
+  try {
+    $q = db()->prepare('SELECT a.id FROM crdb_served s JOIN agents a ON a.acc = s.acc
+                        WHERE s.month = ? AND s.m_vol > 0');
+    $q->execute(array($month));
+    foreach ($q->fetchAll() as $r) $out[(int)$r['id']] = true;
+  } catch (Exception $e) { /* no bank file for this month */ }
+  return $out;
+}
+
 function crdb_credit_served($month, $username) {
   if (month_status($month) === 'CLOSED') return array(0, 0);
   $pdo = db();

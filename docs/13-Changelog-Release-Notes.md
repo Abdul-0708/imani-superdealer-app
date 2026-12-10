@@ -5,6 +5,31 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.6.1 — 2026-12-10 · The bank's own file is not overruled by the week's paperwork
+
+A weekly performance file "decides" the month: since v1.95 every tick it does not show is taken off.
+That rule was written for a BDO's own ticks, and it was reaching the bank's evidence as well.
+
+- **A SERVED tick is never cleared for an agent CRDB's own daily file shows transacting this month.**
+  The bank's file is the record of money that actually moved; a weekly file is one week's paperwork
+  and does not list everything the bank saw. Where they disagree about serving, the bank stands.
+- **Nor is the officer accused over it.** No flag is raised against a serve the bank's own file backs -
+  the reconciliation only ever looked in the performance files, so the bank's answer was invisible to
+  it.
+- **Marks the bank's file gave are now excluded from the clear by name** (`source = 'crdb'`), not by
+  the side effect of carrying the uploader's name.
+- **The two files are a union, whichever order they arrive in.** The bank's credit now also runs at the
+  end of a performance upload, so an agent the performance file has just created, whom the bank shows
+  transacting, is marked served at once instead of waiting for the next CRDB upload - and the credit
+  lands on the officer this file just put him with. Before, if a later weekly file was silent about
+  him, nothing was left to show he had been served at all.
+- The upload summary now says it: how many served ticks the bank's file kept standing, and how many
+  agents it added.
+
+No schema change. APP_VERSION 2.6.1, assets v126.
+
+---
+
 ## v2.6.0 — 2026-12-10 · The office's two workbooks, and one format for every Excel
 
 ### The two files the office used to build by hand

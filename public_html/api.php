@@ -2688,6 +2688,11 @@ try {
           } catch (Exception $e) { $decides = true; /* v32 not applied - nothing is final */ }
         }
       }
+      /* Who the BANK says transacted this month. Read before anything is
+       * judged, because its answer outranks this file's silence (v2.6.1). */
+      $bankServed = $scoring ? crdb_served_ids($month) : array();
+      $bankKept = 0;
+
       /* what the file says about each agent, filled in PASS 2 */
       $fileSays = array(); $fileAct = array();
 
@@ -2881,6 +2886,9 @@ try {
        * Left alone:
        *   - a KPI the file does not carry at all ($carries);
        *   - a mark the OM awarded himself;
+       *   - a SERVED mark for an agent the BANK'S OWN daily file shows
+       *     transacting this month, and every mark the bank's file gave:
+       *     the office's weekly paperwork does not overrule CRDB (v2.6.1);
        *   - a field recruit, whom the bank's file cannot list yet;
        *   - agents of a station no longer worked;
        *   - everything, when a final file is already in and this one is not.
@@ -2896,11 +2904,16 @@ try {
                                       EXISTS (SELECT 1 FROM base b WHERE b.month = k.month AND b.agent_id = k.agent_id
                                                 AND b.kind = 'new') AS recruit
                                FROM agent_month_kpi k JOIN agents a ON a.id = k.agent_id
-                               WHERE k.month = ? AND k.kpi IN ($inK) AND k.awarded_by = ''" . perf_station_sql('a', $month));
+                               WHERE k.month = ? AND k.kpi IN ($inK) AND k.awarded_by = ''
+                                 AND k.source <> 'crdb'" . perf_station_sql('a', $month));
           $lq->execute(array_merge(array($month), $judged));
           $clearIds = array(); $unwake = array(); $count = $kpiCleared;
           foreach ($lq->fetchAll() as $k0) {
             $aid = (int)$k0['agent_id'];
+            /* THE BANK ALREADY ANSWERED THIS ONE. The daily file shows him
+             * transacting this month, so he was served, whatever a weekly
+             * file leaves out - the tick stands and is counted (v2.6.1). */
+            if ($k0['kpi'] === 'served' && isset($bankServed[$aid])) { $bankKept++; continue; }
             if (isset($fileSays[$aid])) {
               if ($fileSays[$aid][$k0['kpi']]) continue;
             } elseif ((int)$k0['recruit']) {
@@ -2938,6 +2951,25 @@ try {
             }
           }
         }
+      }
+
+      /*
+       * AND THE BANK'S OWN SERVES GO IN, NOT JUST THIS FILE'S.
+       *
+       * The daily file can only credit an agent this app already knows, and a
+       * performance file is what creates agents. So the bank's evidence for an
+       * agent added by today's file sat unused until the next CRDB upload -
+       * and if a later weekly file was silent about him, nothing was left to
+       * show he had been served at all.
+       *
+       * Running the bank's credit here makes the two files a UNION however
+       * they arrive: this file adds the agents it shows, the bank's file adds
+       * the agents it shows, and neither takes the other's away. It also lands
+       * the credit on the officer THIS file just put the agent with (v2.6.1).
+       */
+      $bankCredited = 0;
+      if ($scoring && count($bankServed)) {
+        list($bankCredited, ) = crdb_credit_served($month, $u['username']);
       }
 
       /* THE RACE: every acceleration tick of the month against this file (v1.97) */
@@ -3054,6 +3086,9 @@ try {
           /* The OM awarded this one himself. Re-accusing the officer at every
            * upload would make the OM clear the same flag all month. */
           if ((string)$c['awarded_by'] !== '') continue;
+          /* And nobody is accused of inventing a serve the BANK's own daily
+           * file shows: that is better evidence than this week's Excel. */
+          if ($kk === 'served' && isset($bankServed[$aid])) continue;
           if (!(int)$c['in_file']) {
             $insFlag->execute(array($month, $aid, $who, $kk,
               'Marked ' . strtoupper($kk) . ' by ' . $who .
@@ -3165,6 +3200,10 @@ try {
                     'targetsFixed' => $targetsFixed, 'final' => $isFinal,
                     /* v1.95: what the file took off because it does not show it */
                     'decides' => $decides, 'kpiCleared' => $kpiCleared,
+                    /* v2.6.1: served ticks this file is silent about that the
+                     * bank's own daily file backs - kept, not cleared */
+                    'bankKept' => $bankKept, 'bankAgents' => count($bankServed),
+                    'bankCredited' => $bankCredited,
                     'accelChecked' => $accelChecked));
     }
 
