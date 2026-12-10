@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.6.1';
+  var APP_VERSION = '2.7.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -600,6 +600,53 @@
       'Kila alama ya BDO inalinganishwa na faili la utendaji lililopakiwa. Zimelingana = zote zinakubaliana, Hazikulingana = faili linasema SIVYO.',
     'Per BDO x KPI': 'Kwa BDO x KPI',
     'matched vs mismatch': 'zimelingana dhidi ya hazikulingana',
+    /* one doorway for the agent database, and one entry per file (v2.7) */
+    'Agent List': 'Orodha ya Mawakala',
+    'Follow-up': 'Kufuatilia',
+    'Unserved': 'Hawakuhudumiwa',
+    'Txn Acceleration': 'Kuongeza Miamala',
+    'Locations': 'Mahali Walipo',
+    'Acceleration ticks': 'Alama za kuongeza miamala',
+    'Which days': 'Siku zipi',
+    'This month, per officer': 'Mwezi huu, kwa kila ofisa',
+    'Who ticked an agent into his withdraw target, and whether the file has confirmed it.':
+      'Nani aliweka alama kwa wakala kwenye lengo lake la withdraw, na kama faili limethibitisha.',
+    'Every officer': 'Kila ofisa',
+    'Arrangement': 'Mpangilio',
+    'One sheet: officers down, months across': 'Jedwali moja: maofisa chini, miezi kulia',
+    'A sheet per month': 'Jedwali moja kwa kila mwezi',
+    'The month above, with every KPI': 'Mwezi ulioko juu, pamoja na kila KPI',
+    'BDO monthly weights': 'Alama za mwezi za BDO',
+    'The score every officer achieved month by month, and the average he is actually running at.':
+      'Alama ambayo kila ofisa alipata mwezi kwa mwezi, na wastani anaoendesha kwa kweli.',
+    'High earners, officer by officer': 'Wakala wakubwa, ofisa kwa ofisa',
+    'High earners, officer by officer (Word)': 'Wakala wakubwa, ofisa kwa ofisa (Word)',
+    'His biggest agents, served and not. Leave the box on every officer for the whole team.':
+      'Wakala wake wakubwa, waliohudumiwa na wasiohudumiwa. Acha kisanduku kwenye kila ofisa ili upate timu yote.',
+    /* the office's own copy (v2.7) */
+    'The office\'s own copy': 'Nakala ya ofisi yenyewe',
+    'Every receipt photo': 'Picha zote za risiti',
+    'The whole database': 'Database nzima',
+    'photos': 'picha',
+    'tables': 'majedwali',
+    'rows': 'safu',
+    'last taken': 'ilichukuliwa',
+    'never taken': 'haijachukuliwa hata mara moja',
+    'Every month': 'Kila mwezi',
+    'Two things in this app exist nowhere else: the receipt photos your officers took, and the database. The program itself can be put back from the repository any day; these cannot. Take a copy and keep it somewhere that is not this hosting account - a laptop, a phone, a Drive folder.':
+      'Vitu viwili katika mfumo huu havipo mahali pengine popote: picha za risiti ambazo maofisa wako walipiga, na database. Programu yenyewe inaweza kurudishwa kutoka kwenye hifadhi ya msimbo siku yoyote; hivi viwili haviwezi. Chukua nakala na uiweke mahali ambapo si akaunti hii ya hosting - laptop, simu, au folda ya Drive.',
+    'The photo archive opens on any computer: one folder per month, then one per officer, each picture named for its agent, with a list of them all. The database copy is plain SQL - "mysql -u user -p database < the file" puts it back into an empty database.':
+      'Faili la picha linafunguka kwenye kompyuta yoyote: folda moja kwa mwezi, kisha moja kwa kila ofisa, kila picha ina jina la wakala wake, pamoja na orodha ya zote. Nakala ya database ni SQL ya kawaida - "mysql -u user -p database < faili" inairudisha kwenye database tupu.',
+    'The photo archive opens on any computer: one folder per month, then one per officer, each picture named for its agent, with a list of them all. The database copy carries every password in the company, so it is the MD\'s own to take.':
+      'Faili la picha linafunguka kwenye kompyuta yoyote: folda moja kwa mwezi, kisha moja kwa kila ofisa, kila picha ina jina la wakala wake, pamoja na orodha ya zote. Nakala ya database inakuwa na kila neno la siri la kampuni, kwa hiyo ni ya MD mwenyewe kuichukua.',
+    'A copy taken once a month, kept off this hosting account, is the whole habit. Nothing else in this app protects you from losing the account itself.':
+      'Nakala moja kwa mwezi, iliyowekwa nje ya akaunti hii ya hosting, ndiyo tabia yote inayotakiwa. Hakuna kitu kingine katika mfumo huu kinakulinda kama akaunti yenyewe itapotea.',
+    'The archive is being built - the download starts when it is ready. Big folders take a minute.':
+      'Faili linaandaliwa - upakuaji utaanza likiwa tayari. Folda kubwa zinachukua dakika moja.',
+    'The copy is being written - the download starts when it is ready.':
+      'Nakala inaandikwa - upakuaji utaanza ikiwa tayari.',
+    'This copy carries every password and authenticator secret in the company. Keep it somewhere private, and never on a shared computer. Take it?':
+      'Nakala hii inakuwa na kila neno la siri na siri ya authenticator ya kampuni. Iweke mahali pa siri, na si kwenye kompyuta inayotumiwa na watu wengi. Uichukue?',
     'Green = matched, red = mismatch. Bigger red = more suspicious claims.': 'Kijani = zimelingana, nyekundu = hazikulingana. Nyekundu kubwa = madai mengi ya shaka.',
     'Every claim': 'Kila madai',
     'BDO, agent name, acc, branch, station': 'BDO, jina la wakala, acc, tawi, kituo',
@@ -975,15 +1022,18 @@
   var MODULES = [
     { key: 'dashboard',   label: 'Dashboard',   icon: 'grid' },
     { key: 'mybase',      label: 'My Branch',   icon: 'phone' },
+    /*
+     * ONE DOORWAY FOR THE AGENT DATABASE (v2.7).
+     *
+     * Txn Acceleration, Unserved Last Month and Agent Locations each took a
+     * nav slot of their own the month it was asked for, so five of twelve
+     * entries were single-question screens and three different places
+     * answered "who has not been served". They are all lists of agents, so
+     * they are all behind Agents now - same screens, same rights, one door.
+     */
     { key: 'agents',      label: 'Agents',      icon: 'users' },
-    /* the acceleration race (v1.98): its own entry while the officers race */
-    { key: 'race',        label: 'Txn Acceleration', icon: 'zap' },
-    /* last month's unserved transacting agents (v1.99) */
-    { key: 'unserved',    label: 'Unserved Last Month', icon: 'alert' },
     /* the bank's own daily servicing file (v2.0) */
     { key: 'crdb',        label: 'CRDB Daily',  icon: 'chart' },
-    /* every agent's physical location, served or not (v2.1) */
-    { key: 'locations',   label: 'Agent Locations', icon: 'pin' },
     { key: 'performance', label: 'Performance', icon: 'percent' },
     { key: 'reports',     label: 'Reports',     icon: 'upload' },
     { key: 'bdos',        label: 'Team',        icon: 'users' },
@@ -1000,7 +1050,8 @@
     /* Activeness sits with the agent list, not in My Branch: waking an agent
      * is work on the agent database, and the OM needs it without being given a
      * 'My Branch' tab that means nothing to him. */
-    agents:      [['agents', 'Agent List'], ['activeness', 'Activeness'], ['followup', 'Follow-up']],
+    agents:      [['agents', 'Agent List'], ['activeness', 'Activeness'], ['followup', 'Follow-up'],
+                  ['unserved', 'Unserved'], ['race', 'Txn Acceleration'], ['locations', 'Locations']],
     performance: [['fuel', 'Monthly Scores'], ['targets', 'Monthly Targets'], ['flags', 'Flags']],
     reports:     [['upload', 'Upload'], ['commission', 'Commission & Months']],
     settings:    [['data', 'Settings & Data'], ['inbox', 'Messages'], ['admin', 'Admin']]
@@ -1012,6 +1063,10 @@
     if (key === 'daily') return !isOfficeRole() && can('mybase', 'e');
     if (key === 'activeness') return isManager() || can('mybase', 'v');
     if (key === 'followup') return isManager() || can('mybase', 'v');
+    /* the three that used to be tabs of their own - same rule, new home */
+    if (key === 'unserved') return isManager() || can('mybase', 'v');
+    if (key === 'race') return isManager() || can('mybase', 'v');
+    if (key === 'locations') return isManager() || can('mybase', 'v');
     if (key === 'fuel') return isManager();
     if (key === 'targets') return can('targets', 'v');
     if (key === 'flags') return isManager() || can('mybase', 'v');
@@ -1269,12 +1324,9 @@
         return;
       }
       if (m.key === 'dashboard' && (can('dashboard', 'v') || can('mybase', 'v'))) out.push(m);
-      if (m.key === 'race' && (isManager() || can('mybase', 'v'))) out.push(m);
-      if (m.key === 'unserved' && (isManager() || can('mybase', 'v'))) out.push(m);
       /* the bank's file: office roles always, anybody else by the tick (v2.5) */
       if (m.key === 'crdb' && (isManager() || can('crdb', 'v') || can('mybase', 'v'))) out.push(m);
       if (m.key === 'downloads' && dlTabs().length) out.push(m);
-      if (m.key === 'locations' && (isManager() || can('mybase', 'v'))) out.push(m);
       /* the officer window - the team leader above all, since approving route
        * plans and float shortages is his job */
       if (m.key === 'bdos' && (isManager() || (!isFieldUser() && can('reports', 'v')))) out.push(m);
@@ -1311,7 +1363,7 @@
       '<button class="ghost tiny" data-action="toggleLang" title="Language">' + (LANG === 'sw' ? 'EN' : 'SW') + '</button>' +
       '<button class="ghost tiny" data-action="pwd">' + t('Password') + '</button>' +
       '<button class="ghost tiny" data-action="logout">' + t('Sign out') + '</button></div></div>' +
-      '</aside><main class="main" id="main" tabindex="-1"><div id="fuelAlarm"></div><div id="view"></div></main></div>' +
+      '</aside><main class="main" id="main" tabindex="-1"><div id="view"></div></main></div>' +
       bottomNavHtml(tabs);
     renderTab();
   }
@@ -1329,7 +1381,7 @@
    * B..."), so the bar gets its own short forms. Same destination, fewer
    * letters - a truncated label teaches nobody anything. */
   var BOTNAV_SHORT = {
-    mybase: 'My Base', daily: 'Report', agents: 'Agents', dashboard: 'Home', race: 'Txn Acc', unserved: 'Unserved', crdb: 'CRDB', locations: 'Locations',
+    mybase: 'My Base', daily: 'Report', agents: 'Agents', dashboard: 'Home', crdb: 'CRDB',
     downloads: 'Files',
     bdos: 'BDOs', inbox: 'Messages', upload: 'Upload',
     targets: 'Targets', commission: 'Commission', data: 'Settings'
@@ -1456,6 +1508,13 @@
         }).join('') + '</div>'
       : '';
     v.innerHTML = chips + '<div id="subview"></div>';
+    /* six chips do not fit a phone, and the row is redrawn on every tap - so
+     * without this the officer taps Locations and the row jumps back to Agent
+     * List, leaving no sign of where he actually is. */
+    var actChip = v.querySelector('.subtabs .role-chip.active');
+    if (actChip && actChip.scrollIntoView) {
+      try { actChip.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {}
+    }
     renderOne(cur, elById('subview'));
   }
   /* the count that used to sit on a tab now sits on its chip */
@@ -2766,7 +2825,8 @@
    * code makes the same workbook it always did, so a file that came out of
    * this app last month comes out identical today.
    */
-  var DL_TAB_LABELS = { pics: 'Reports to send', lists: 'Agents and lists', team: 'Officers and months' };
+  var DL_TAB_LABELS = { pics: 'Reports to send', lists: 'Agents and lists', team: 'Officers and months',
+                        safe: 'The office\'s own copy' };
   function dlMonth() { return state._dlMonth || state.openMonth || curMonth(); }
   /* require_officer_view() in lib/helpers.php, mirrored: the team leader reads
    * the officers without being a manager */
@@ -2813,16 +2873,13 @@
       ok: function () { return isManager(); },
       run: function (p) { api('crdb_get', { qs: '&month=' + encodeURIComponent(p.month) })
         .then(function (d) { state._crdb = d; crdbZip(); }); } },
-    { k: 'race_today', g: 'lists', needs: [], fmt: 'Excel',
-      label: 'Acceleration ticks - today',
-      note: 'Who ticked an agent into his withdraw target today, and whether the file has confirmed it.',
+    { k: 'race', g: 'lists', needs: [], fmt: 'Excel',
+      sel: { label: 'Which days', opts: [['today', 'Today'], ['month', 'This month, per officer']] },
+      label: 'Acceleration ticks',
+      note: 'Who ticked an agent into his withdraw target, and whether the file has confirmed it.',
       ok: function () { return isManager() || can('mybase', 'v'); },
-      run: function () { api('accel_race').then(function (d) { state._race = d; state._raceList = 'today'; raceExcel(); }); } },
-    { k: 'race_month', g: 'lists', needs: [], fmt: 'Excel',
-      label: 'Acceleration ticks - this month',
-      note: 'The same list for the whole month, per officer.',
-      ok: function () { return isManager() || can('mybase', 'v'); },
-      run: function () { api('accel_race').then(function (d) { state._race = d; state._raceList = 'month'; raceExcel(); }); } },
+      run: function (p) { api('accel_race').then(function (d) {
+        state._race = d; state._raceList = p.sel === 'month' ? 'month' : 'today'; raceExcel(); }); } },
     /* the two the office used to build by hand every month (v2.6) */
     { k: 'accel_sheet', g: 'lists', needs: ['month'], fmt: 'Excel',
       label: 'Agent withdraw progress, by BDO',
@@ -2880,43 +2937,31 @@
       note: 'Pick a commission range; every agent comes with the officer who holds him and his location.',
       ok: function () { return dlOfficerView(); },
       run: function (p) { state._heMonth = p.month; heNotServedAsk(); } },
-    { k: 'he_all_xls', g: 'team', needs: ['month'], fmt: 'Excel',
-      label: 'High earners, every officer',
-      note: 'His biggest agents, served and not, officer by officer.',
+    /* one entry each, not four: the officer box decides whose, and "every
+     * officer" is its first choice - which is what the pair of all-officer
+     * entries was for (v2.7) */
+    { k: 'he_xls', g: 'team', needs: ['month', 'bdo'], optAll: true, fmt: 'Excel',
+      label: 'High earners, officer by officer',
+      note: 'His biggest agents, served and not. Leave the box on every officer for the whole team.',
       ok: function () { return dlOfficerView(); },
-      run: function (p) { heReport('', 'excel', p.month); } },
-    { k: 'he_all_doc', g: 'team', needs: ['month'], fmt: 'Word',
-      label: 'High earners, every officer (Word)',
+      run: function (p) { heReport(p.bdo || '', 'excel', p.month); } },
+    { k: 'he_doc', g: 'team', needs: ['month', 'bdo'], optAll: true, fmt: 'Word',
+      label: 'High earners, officer by officer (Word)',
       note: 'The same list as a document, for printing or attaching to a letter.',
       ok: function () { return dlOfficerView(); },
-      run: function (p) { heReport('', 'word', p.month); } },
-    { k: 'he_one_xls', g: 'team', needs: ['month', 'bdo'], fmt: 'Excel',
-      label: 'High earners of one officer',
-      note: 'One officer\'s biggest agents only.',
-      ok: function () { return dlOfficerView(); },
-      run: function (p) { if (!p.bdo) { toast(t('Pick an officer first'), 'warn'); return; } heReport(p.bdo, 'excel', p.month); } },
-    { k: 'he_one_doc', g: 'team', needs: ['month', 'bdo'], fmt: 'Word',
-      label: 'High earners of one officer (Word)',
-      note: 'The same, as a document.',
-      ok: function () { return dlOfficerView(); },
-      run: function (p) { if (!p.bdo) { toast(t('Pick an officer first'), 'warn'); return; } heReport(p.bdo, 'word', p.month); } },
-    { k: 'momx_all', g: 'team', needs: [], fmt: 'Excel',
-      label: 'All BDO monthly weights, one sheet',
-      note: 'Officers down, months across, and the average each one is actually running at.',
+      run: function (p) { heReport(p.bdo || '', 'word', p.month); } },
+    { k: 'momx', g: 'team', needs: ['month'], fmt: 'Excel',
+      sel: { label: 'Arrangement', opts: [['all', 'One sheet: officers down, months across'],
+                                          ['each', 'A sheet per month'],
+                                          ['one', 'The month above, with every KPI']] },
+      label: 'BDO monthly weights',
+      note: 'The score every officer achieved month by month, and the average he is actually running at.',
       ok: function () { return can('targets', 'v'); },
-      run: function () { api('bdo_month_matrix', { qs: '&months=' + (state._momxMonths || 12) })
-        .then(function (d) { state._momx = d; momxAll(); }); } },
-    { k: 'momx_each', g: 'team', needs: [], fmt: 'Excel',
-      label: 'The same, a sheet per month',
-      note: 'For handing one month to one person.',
-      ok: function () { return can('targets', 'v'); },
-      run: function () { api('bdo_month_matrix', { qs: '&months=' + (state._momxMonths || 12) })
-        .then(function (d) { state._momx = d; momxEach(); }); } },
-    { k: 'momx_one', g: 'team', needs: ['month'], fmt: 'Excel',
-      label: 'One month in full, with every KPI',
-      note: 'Each officer\'s target, actual, weight and score on every KPI of that month.',
-      ok: function () { return can('targets', 'v'); },
-      run: function (p) { momxOne(p.month); } }
+      run: function (p) {
+        if (p.sel === 'one') { momxOne(p.month); return; }
+        return api('bdo_month_matrix', { qs: '&months=' + (state._momxMonths || 12) })
+          .then(function (d) { state._momx = d; if (p.sel === 'each') momxEach(); else momxAll(); });
+      } }
   ];
   function dlItem(k) {
     for (var i = 0; i < DL_ITEMS.length; i++) if (DL_ITEMS[i].k === k) return DL_ITEMS[i];
@@ -2931,6 +2976,8 @@
     if (isManager() || dlTillOk()) out.push('pics');
     if (dlGroup('lists').length || isManager()) out.push('lists');
     if (dlGroup('team').length || isManager()) out.push('team');
+    /* the backup is management's own: it carries the whole office's evidence */
+    if (isManager()) out.push('safe');
     return out;
   }
   function viewDownloads(v) {
@@ -2952,10 +2999,12 @@
     if (!box) return;
     var tab = state._dlTab || 'pics';
     box.innerHTML = tab === 'pics' ? dlPicsHtml()
+      : tab === 'safe' ? dlSafeHtml()
       : (dlMonthBar() + (tab === 'lists'
           ? dlRowsHtml('lists') + (isManager() ? rangeReportPanel() : '')
           : (isManager() ? reportPanelHtml() : '') + dlRowsHtml('team')));
     if (tab === 'pics') dlCardLoad();
+    else if (tab === 'safe') dlSafeLoad();
     else dlFill();
   }
   /* one month for the whole tab - every entry that needs one reads this */
@@ -2973,7 +3022,13 @@
         return '<div class="dl-row" data-k="' + it.k + '">' +
           '<div class="dl-what"><b>' + esc(t(it.label)) + '</b>' +
           '<div class="note">' + esc(t(it.note)) + '</div></div>' +
-          (it.needs.indexOf('bdo') >= 0 && dlOfficerView() ? '<select class="dlBdo" aria-label="' + esc(t('Officer')) + '"></select>' : '') +
+          (it.needs.indexOf('bdo') >= 0 && dlOfficerView()
+            ? '<select class="dlBdo"' + (it.optAll ? ' data-all="1"' : '') +
+              ' aria-label="' + esc(t('Officer')) + '"></select>' : '') +
+          (it.sel ? '<select class="dlSel" aria-label="' + esc(t(it.sel.label)) + '">' +
+            it.sel.opts.map(function (o) {
+              return '<option value="' + esc(o[0]) + '">' + esc(t(o[1])) + '</option>';
+            }).join('') + '</select>' : '') +
           (it.needs.indexOf('sweep') >= 0 ? '<select class="dlSweep" aria-label="' + esc(t('Sweep')) + '"></select>' : '') +
           (it.needs.indexOf('date') >= 0 ? '<input class="dlDate" type="date" value="' + esc(isoToday()) + '" max="' + esc(isoToday()) + '" aria-label="' + esc(t('Day')) + '">' : '') +
           '<button class="btn" data-action="dlGo" data-k="' + it.k + '">' + svg('download') + ' ' + esc(t(it.fmt || 'Excel')) + '</button>' +
@@ -2989,7 +3044,8 @@
           return '<option value="' + esc(b.bdo) + '">' + esc(b.name || b.bdo) + '</option>';
         }).join('');
         Array.prototype.forEach.call(document.querySelectorAll('select.dlBdo'), function (s) {
-          s.innerHTML = opts || '<option value="">' + esc(t('no officers yet')) + '</option>';
+          var all = s.getAttribute('data-all') ? '<option value="">' + esc(t('Every officer')) + '</option>' : '';
+          s.innerHTML = all + (opts || (all ? '' : '<option value="">' + esc(t('no officers yet')) + '</option>'));
         });
       }, function () {});
     }
@@ -3008,6 +3064,88 @@
       }, function () {});
     }
     if (elById('repBdo')) reportBdosLoad();
+  }
+
+  /*
+   * ---------------- THE OFFICE'S OWN COPY (v2.7) ----------------
+   *
+   * Everything else in this window is a report: lose it and you build it
+   * again. These two cannot be rebuilt. The receipt photos are the evidence
+   * behind every tick an officer claimed, and the database is every agent,
+   * mark, upload and score the office has. Neither is in the code repository,
+   * so a deploy cannot restore them, and both sit on one hosting account.
+   *
+   * They are also the only two files here the page never holds: hundreds of
+   * megabytes of photographs would be built in memory and then handed to the
+   * browser, which on a phone means a crash and no backup. The server streams
+   * them straight to disk instead, which is why these two buttons point at a
+   * URL and every other button on this screen builds its own bytes.
+   */
+  function bytesText(n) {
+    n = Number(n) || 0;
+    if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GB';
+    if (n >= 1048576) return Math.round(n / 1048576) + ' MB';
+    if (n >= 1024) return Math.round(n / 1024) + ' KB';
+    return n + ' B';
+  }
+  /* the name here is only a fall-back: the server sends its own, with the day
+   * in it. It is set at all so that the page can never NAVIGATE to the file -
+   * which is what a link without it does when a header goes missing, losing
+   * whatever the user had open. */
+  function dlDirect(url, name) {
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { a.remove(); }, 2000);
+  }
+  function dlSafeHtml() {
+    return '<div class="panel"><h2>' + svg('lock') + t('The office\'s own copy') + '</h2>' +
+      '<p class="note">' + t('Two things in this app exist nowhere else: the receipt photos your officers took, and the database. The program itself can be put back from the repository any day; these cannot. Take a copy and keep it somewhere that is not this hosting account - a laptop, a phone, a Drive folder.') + '</p>' +
+      '<div id="bkBox"><div class="note">' + t('Loading') + '...</div></div></div>';
+  }
+  function dlSafeLoad() {
+    var box = elById('bkBox'); if (!box) return;
+    api('backup_state').then(function (d) {
+      state._bk = d;
+      var b = elById('bkBox'); if (b) b.innerHTML = dlSafeBody(d);
+    }).catch(function (e) {
+      var b = elById('bkBox'); if (b) b.innerHTML = errBox(e);
+    });
+  }
+  function bkWhen(s) {
+    return s ? t('last taken') + ' ' + esc(String(s).slice(0, 16)) : '<b>' + t('never taken') + '</b>';
+  }
+  function dlSafeBody(d) {
+    var pf = d.proofs || {}, last = d.last || {};
+    var months = d.months || [];
+    var opts = '<option value="">' + esc(t('Every month') + ' (' + fmt(pf.files || 0) + ' ' + t('photos') + ')') + '</option>' +
+      months.map(function (m) {
+        return '<option value="' + esc(m.month) + '">' + esc(monthText(m.month) + ' (' + fmt(m.photos) + ')') + '</option>';
+      }).join('');
+    var rows =
+      '<div class="dl-row">' +
+      '<div class="dl-what"><b>' + esc(t('Every receipt photo')) + '</b>' +
+      '<div class="note">' + esc(fmt(pf.files || 0) + ' ' + t('photos') + ', ' + bytesText(pf.bytes)) +
+      ' &middot; ' + bkWhen(last.proofs) + '</div></div>' +
+      (months.length > 1 ? '<select class="bkMonth" aria-label="' + esc(t('Month')) + '">' + opts + '</select>' : '') +
+      '<button class="btn" data-action="bkProofs">' + svg('download') + ' ZIP</button></div>';
+    if (d.mayTakeDb) {
+      rows += '<div class="dl-row">' +
+        '<div class="dl-what"><b>' + esc(t('The whole database')) + '</b>' +
+        '<div class="note">' + esc(fmt(d.tableCount || 0) + ' ' + t('tables') + ', ' + fmt(d.rows || 0) + ' ' + t('rows')) +
+        ' &middot; ' + bkWhen(last.db) + '</div></div>' +
+        '<button class="btn" data-action="bkDb">' + svg('download') + ' SQL</button></div>';
+    }
+    return '<div class="dl-list">' + rows + '</div>' +
+      '<p class="note" style="margin:10px 0 0">' +
+      (d.mayTakeDb
+        ? t('The photo archive opens on any computer: one folder per month, then one per officer, each picture named for its agent, with a list of them all. The database copy is plain SQL - "mysql -u user -p database < the file" puts it back into an empty database.')
+        : t('The photo archive opens on any computer: one folder per month, then one per officer, each picture named for its agent, with a list of them all. The database copy carries every password in the company, so it is the MD\'s own to take.')) +
+      '</p>' +
+      '<p class="note" style="margin:6px 0 0">' + t('A copy taken once a month, kept off this hosting account, is the whole habit. Nothing else in this app protects you from losing the account itself.') + '</p>';
   }
 
   /*
@@ -5375,63 +5513,6 @@
    * A month with no targets shows no score rather than 0 - nobody scored zero,
    * the OM simply never set a target, and it is left out of the average.
    */
-  /* ---------------- his own week, and the fuel it earns ----------------
-   * The OM sees everybody's week on the Targets screen. The officer needs the
-   * one line that concerns him, on the screen he actually opens, while there
-   * is still time in the week to change the number.
-   */
-  function myFuelLoad(boxId) {
-    var box = elById(boxId); if (!box) return;
-    box.innerHTML = '<div class="note">' + t('Loading') + '...</div>';
-    api('weeks_get').then(function (d) {
-      var weeks = d.weeks || [];
-      if (!weeks.length) {
-        box.innerHTML = '<p class="note">' + t('Your OM has not set up any week yet.') + '</p>';
-        return null;
-      }
-      /* the week today falls inside; otherwise the most recent one */
-      var cur = null;
-      for (var i = 0; i < weeks.length; i++) {
-        if (weeks[i].date_from <= d.today && d.today <= weeks[i].date_to) { cur = weeks[i]; break; }
-      }
-      if (!cur) cur = weeks[0];
-      var live = (cur.date_from <= d.today && d.today <= cur.date_to);
-      return api('weekly_performance', { qs: '&weekId=' + cur.id }).then(function (pr) {
-        box.innerHTML = myFuelHtml(cur, (pr.rows || [])[0], live);
-      });
-    }).catch(function (e) { box.innerHTML = errBox(e); });
-  }
-  function myFuelHtml(week, r, live) {
-    var head = '<p class="note">' + esc(week.label) + ' &middot; ' + esc(week.date_from) + ' - ' + esc(week.date_to) +
-      (live ? ' <span class="pill fire">' + t('running now') + '</span>'
-            : ' <span class="pill dim">' + t('finished') + '</span>') + '</p>';
-    if (!r || !r.hasTargets) {
-      return head + '<p class="note">' + t('No weekly target has been set for you on this week yet.') + '</p>';
-    }
-    var k = r.kpis || {};
-    function bar(label, x, isPct) {
-      if (!x) return '';
-      var raw = x.pct == null ? null : x.pct;
-      var pct = raw == null ? 0 : Math.max(0, Math.min(100, raw));
-      var cls = raw == null ? '' : (raw < 50 ? ' red' : (raw >= 80 ? ' green' : ''));
-      var unit = isPct ? '%' : '';
-      return '<div class="tg-row"><span class="tg-name">' + t(label) + '</span>' +
-        '<div class="bar" style="flex:1"><i class="' + cls + '" style="width:' + pct + '%"></i></div>' +
-        '<span class="note" style="min-width:140px">' + (x.actual == null ? '-' : x.actual + unit) +
-        ' / ' + x.target + unit + (raw == null ? '' : ' &middot; ' + raw + '%') + '</span></div>';
-    }
-    return head +
-      '<div class="grid cards" style="margin-bottom:10px">' +
-      card('percent', t('Weighted this week'), (r.score == null ? '-' : r.score + '%'), t('against your weekly target')) +
-      card('flame', t('Fuel for next week'), t(r.awardLabel || 'NO SCORE YET'),
-           live ? t('still moving - the week is not over') : t('final for this week')) +
-      '</div>' +
-      '<p class="note">' + t('70% or more = FULL fuel. 40% to 69% = HALF. Below 40% = NOTHING.') + '</p>' +
-      bar('Percentage served (of ' + (r.baseCount || 0) + ' still unserved this week)', k.serving, true) +
-      bar('Unique serving', k.unique, false) +
-      bar('Agent Visits', k.visits, false) +
-      bar('Activeness', k.activeness, false);
-  }
 
   function scoreHistoryLoad(boxId, bdo) {
     var box = elById(boxId); if (!box) return;
@@ -7541,197 +7622,12 @@
    * all-stations roll-up; picking ARUSHA edits Arusha's own numbers, which is
    * what Target Attainment reads when the dashboard is scoped to Arusha.
    * CAREFUL: never name a local variable `t` in here - `t` is the translator. */
-  /* ================= THE WEEK: targets, and the fuel they earn =================
-   *
-   * Fuel is issued weekly, so it has to be earned weekly. Everything else in
-   * this app is month-shaped, which could never answer the only question that
-   * matters on a Friday: did he do enough this week to fuel next week.
-   *
-   * The dates are typed, not derived. The office does not always run Monday to
-   * Sunday, and a rule that pretends otherwise gets worked around.
-   */
-  /* 'serving' stays the storage key for the percentage - weeks already saved
-   * carry it - and 'unique' is the count of different agents served. */
-  var WEEK_DEFS = [
-    { key: 'serving', label: 'Percentage of base served', icon: 'percent', unit: '%', hint: 'percent of the agents STILL UNSERVED when the week opens' },
-    { key: 'unique', label: 'Unique serving', icon: 'users', unit: '', hint: 'different agents served in the week' },
-    { key: 'visits', label: 'Agent Visits', icon: 'target', unit: '', hint: 'visits marked in the week' },
-    { key: 'activeness', label: 'Activeness', icon: 'zap', unit: '', hint: 'agents waked in the week' }
-  ];
-  var WEEK_DEFAULT_W = { serving: 30, unique: 30, visits: 20, activeness: 20 };
 
-  function weeklyPanel() {
-    return '<div class="panel"><h2>' + svg('cal') + t('Weekly targets and fuel') + '</h2>' +
-      '<p class="note">' +
-      t('Fuel is issued weekly, so it is earned weekly. Give the week the dates it actually ran - it does not have to be Monday to Sunday. The weighted average of the four decides the fuel: 70% or more is FULL, 40% to 69% is HALF, below 40% is NOTHING.') +
-      '</p><div id="weeklyBox"><div class="note">' + t('Loading') + '...</div></div></div>';
-  }
 
-  function weeklyLoad() {
-    var box = elById('weeklyBox'); if (!box) return;
-    api('weeks_get').then(function (d) {
-      state._weeks = d.weeks || [];
-      state._today = d.today;
-      if (!state._weekId && state._weeks.length) state._weekId = state._weeks[0].id;
-      if (state._weekId && !state._weeks.some(function (w) { return String(w.id) === String(state._weekId); })) {
-        state._weekId = state._weeks.length ? state._weeks[0].id : 0;
-      }
-      box.innerHTML = weekChooserHtml() + '<div id="weekBody"></div>';
-      weekBodyLoad();
-    }).catch(function (e) { box.innerHTML = errBox(e); });
-  }
 
-  function weekChooserHtml() {
-    var canE = can('targets', 'e');
-    var opts = state._weeks.map(function (w) {
-      return '<option value="' + w.id + '"' + (String(w.id) === String(state._weekId) ? ' selected' : '') + '>' +
-        esc(w.label) + ' (' + esc(w.date_from) + ' - ' + esc(w.date_to) + ')</option>';
-    }).join('');
-    return '<div class="row" style="margin:10px 0;align-items:flex-end;flex-wrap:wrap;gap:8px">' +
-      (state._weeks.length
-        ? '<div class="field"><label>' + t('Week') + '</label><select id="wkPick" data-change="wkPick">' + opts + '</select></div>'
-        : '<span class="note">' + t('No week has been set up yet - give the first one its dates below.') + '</span>') +
-      (canE && state._weeks.length ? '<button class="ghost mini" data-action="wkDelete">' + t('Delete this week') + '</button>' : '') +
-      '</div>' +
-      (canE
-        ? '<div class="row" style="align-items:flex-end;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding-top:10px">' +
-          '<div class="field"><label>' + t('From') + '</label><input id="wkFrom" type="date"></div>' +
-          '<div class="field"><label>' + t('To') + '</label><input id="wkTo" type="date"></div>' +
-          '<div class="field"><label>' + t('Name (optional)') + '</label><input id="wkLabel" placeholder="' + t('e.g. Week 1 September') + '"></div>' +
-          '<button class="btn" data-action="wkNew">' + t('Add this week') + '</button></div>'
-        : '');
-  }
 
-  function weekBodyLoad() {
-    var box = elById('weekBody'); if (!box) return;
-    if (!state._weekId) { box.innerHTML = ''; return; }
-    box.innerHTML = '<div class="note">' + t('Loading') + '...</div>';
-    var qs = '&weekId=' + state._weekId;
-    Promise.all([api('weekly_targets_get', { qs: qs }), api('weekly_performance', { qs: qs })])
-      .then(function (rr) { box.innerHTML = weekTargetsHtml(rr[0]) + weekPerfHtml(rr[1]); wkUpdateSum(); })
-      .catch(function (e) { box.innerHTML = errBox(e); });
-  }
 
-  function weekTargetsHtml(d) {
-    if (!can('targets', 'v')) return '';
-    var canE = can('targets', 'e');
-    var byBdo = {};
-    (d.targets || []).forEach(function (r) { byBdo[r.bdo] = r; });
-    var bdos = d.bdos || [];
-    var sel = state._wkBdo && bdos.some(function (b) { return b.username === state._wkBdo; })
-      ? state._wkBdo : (bdos[0] ? bdos[0].username : '');
-    state._wkBdo = sel;
-    var cur = byBdo[sel] || {};
-    var round = (d.rounds && d.rounds[sel] != null) ? d.rounds[sel] : 0;
-    var opts = bdos.map(function (b) {
-      return '<option value="' + esc(b.username) + '"' + (b.username === sel ? ' selected' : '') + '>' +
-        esc(b.name) + (byBdo[b.username] ? ' \u2713' : '') + '</option>';
-    }).join('');
-    var rows = WEEK_DEFS.map(function (wd) {
-      var k = wd.key;
-      var tv = cur[k + '_target'], wv = cur[k + '_w'];
-      var hint = wd.hint;
-      if (k === 'serving') {
-        /* the percentage means nothing without the round it is a percentage OF */
-        var n = tv != null ? Math.round(Number(tv) / 100 * round) : 0;
-        hint = 'percent of the ' + round + ' still unserved when this week opens' + (tv ? ' - about ' + n + ' agents' : '');
-      }
-      return '<div class="tg-row tg-form"><span class="tg-ic">' + svg(wd.icon) + '</span>' +
-        '<span class="tg-name">' + esc(wd.label) + '</span>' +
-        '<div class="field"><label>Target' + (wd.unit ? ' ' + wd.unit : '') + '</label>' +
-        '<input id="wk_' + k + '" type="number" min="0"' + (k === 'serving' ? ' max="100"' : '') +
-        ' style="width:130px" value="' + (tv != null ? esc(tv) : '') + '" placeholder="0"></div>' +
-        '<div class="field tg-wf"><label>Weight %</label><input id="wkw_' + k + '" type="number" min="0" max="100" style="width:90px" class="wk-w" value="' +
-        (wv != null ? esc(wv) : WEEK_DEFAULT_W[k]) + '"></div>' +
-        '<span class="note" style="flex:1">' + esc(hint) + '</span></div>';
-    }).join('');
-    return '<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px">' +
-      '<div class="row" style="margin-bottom:6px;align-items:flex-end;flex-wrap:wrap;gap:8px">' +
-      '<div class="field"><label>' + t('BDO') + '</label><select id="wkBdo" data-change="wkBdoPick">' + opts + '</select></div>' +
-      '<div class="spacer"></div><span class="note">' + t('Weights total') + ': <b id="wkSum">?</b>%</span>' +
-      (canE ? '<button class="btn" data-action="wkSave">' + t('Save his week') + '</button>' : '') + '</div>' +
-      rows +
-      (canE
-        ? '<div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">' +
-          '<button class="ghost" data-action="wkSaveAll">' + t('Give this week to every BDO') + '</button>' +
-          '<button class="ghost" data-action="wkSaveMissing">' + t('Only those with none set') + '</button>' +
-          '<span class="note" style="flex:1">' + t('Serving is a percentage of each man own round, so one figure is fair for all of them.') + '</span></div>'
-        : '') + '</div>';
-  }
 
-  function weekPerfHtml(d) {
-    var rows = (d.rows || []).map(function (r) {
-      if (!r.hasTargets) {
-        return '<tr><td class="c-name">' + esc(r.name) + '</td><td colspan="5" class="note">' +
-          t('no weekly target set') + '</td><td><span class="pill dim">-</span></td></tr>';
-      }
-      var k = r.kpis || {};
-      function cell(x) {
-        if (!x || x.pct == null) return '<span class="pill dim">-</span>';
-        var cls = x.pct < 50 ? 'bad' : (x.pct >= 80 ? 'ok' : 'gold');
-        return '<span class="pill ' + cls + '">' + x.pct + '%</span>' +
-          '<div class="note">' + x.actual + (x.kind === 'pct' ? '%' : '') + ' / ' + x.target + (x.kind === 'pct' ? '%' : '') + '</div>';
-      }
-      return '<tr><td class="c-name">' + esc(r.name) + '<div class="note">' + t('left to serve') + ': ' + fmt(r.baseCount || 0) + '</div></td>' +
-        '<td>' + cell(k.serving) + '</td><td>' + cell(k.unique) + '</td><td>' + cell(k.visits) + '</td><td>' + cell(k.activeness) + '</td>' +
-        '<td><b>' + (r.score == null ? '-' : r.score + '%') + '</b></td>' +
-        '<td>' + fuelAwardPill(r) + '</td></tr>';
-    }).join('') || '<tr><td colspan="7" class="note">' + t('Nobody has a target for this week yet.') + '</td></tr>';
-    return '<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px">' +
-      '<h3 style="margin:0 0 4px">' + t('What the week earned') + '</h3>' +
-      '<p class="note">' + t('70% or more of the weekly target earns FULL fuel, 40% to 69% earns HALF, below 40% earns NOTHING.') + '</p>' +
-      '<div class="tablewrap"><table><thead><tr><th>' + t('BDO') + '</th><th>' + t('% of base served') + '</th>' +
-      '<th>' + t('Unique serving') + '</th><th>' + t('Visits') + '</th><th>' + t('Activeness') + '</th><th>' + t('Weighted') + '</th><th>' + t('Fuel') + '</th>' +
-      '</tr></thead><tbody>' + rows + '</tbody></table></div></div>';
-  }
-
-  function wkUpdateSum() {
-    var n = 0;
-    WEEK_DEFS.forEach(function (wd) { var el = elById('wkw_' + wd.key); if (el) n += Number(el.value) || 0; });
-    var el2 = elById('wkSum');
-    if (el2) { el2.textContent = n; el2.style.color = n === 100 ? 'var(--ok)' : 'var(--bad)'; }
-  }
-  function wkBody() {
-    var b = { weekId: state._weekId };
-    WEEK_DEFS.forEach(function (wd) {
-      b[wd.key] = elById('wk_' + wd.key).value;
-      b[wd.key + '_w'] = elById('wkw_' + wd.key).value;
-    });
-    return b;
-  }
-  function wkNew() {
-    var from = elById('wkFrom').value, to = elById('wkTo').value;
-    if (!from || !to) { toast(t('Give the week both dates'), 'warn'); return; }
-    api('week_save', { body: { from: from, to: to, label: elById('wkLabel').value } })
-      .then(function (d) { state._weekId = d.id; toast(t('Week added'), 'ok'); weeklyLoad(); })
-      .catch(function (e) { toast(e.message, 'err'); });
-  }
-  function wkDelete() {
-    if (!window.confirm(t('Delete this week and every target set on it?'))) return;
-    api('week_delete', { body: { id: state._weekId } })
-      .then(function () { state._weekId = 0; toast(t('Week deleted'), 'ok'); weeklyLoad(); })
-      .catch(function (e) { toast(e.message, 'err'); });
-  }
-  function wkSave() {
-    var b = wkBody(); b.bdo = elById('wkBdo').value;
-    api('weekly_targets_save', { body: b })
-      .then(function () { toast(t('Week saved for') + ' ' + b.bdo, 'ok'); weekBodyLoad(); })
-      .catch(function (e) { toast(e.message, 'err'); });
-  }
-  function wkSaveAll(onlyMissing) {
-    var b = wkBody();
-    if (onlyMissing) b.onlyMissing = '1';
-    var ask = onlyMissing
-      ? t('Give this week to every BDO who has none set?')
-      : t('Overwrite this week for EVERY BDO? Individual changes will be replaced.');
-    if (!window.confirm(ask)) return;
-    api('weekly_targets_save_all', { body: b })
-      .then(function (d) {
-        toast(d.set + ' ' + t('BDOs set') + (d.kept ? ' - ' + d.kept + ' ' + t('left untouched') : ''), 'ok');
-        weekBodyLoad();
-      })
-      .catch(function (e) { toast(e.message, 'err'); });
-  }
 
   /* ===================== FUEL & PERFORMANCE =====================
    *
@@ -7893,65 +7789,6 @@
     }).catch(function (e) { box.innerHTML = errBox(e); });
   }
 
-  /*
-   * PRINT EVERY MONTH. The window is opened FIRST, inside the click, and filled
-   * once the data arrives: a window opened after a network call is no longer
-   * the user's own action, and browsers block it as a pop-up.
-   */
-  function fuelPrint() {
-    var w = window.open('', '_blank');
-    if (!w) { toast(t('Allow pop-ups for this site to print the report'), 'warn'); return; }
-    try { w.document.write('<p style="font-family:Arial,sans-serif">' + esc(t('Preparing the report...')) + '</p>'); } catch (e) {}
-    api('fuel_report').then(function (d) {
-      w.document.open();
-      w.document.write(fuelReportHtml(d));
-      w.document.close();
-      setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 400);
-    }).catch(function (e) {
-      try { w.close(); } catch (x) {}
-      toast(e.message, 'err');
-    });
-  }
-  function fuelReportHtml(d) {
-    var css = '<style>body{font-family:Arial,sans-serif;color:#111;margin:18px}h1{font-size:20px;margin:0}' +
-      'h2{font-size:15px;margin:22px 0 6px;border-bottom:2px solid #111;padding-bottom:3px}h3{font-size:13px;margin:14px 0 4px}' +
-      'table{border-collapse:collapse;width:100%;font-size:11px;margin-bottom:6px}th,td{border:1px solid #999;padding:4px 6px;text-align:left}th{background:#eee}' +
-      '.full{background:#d9f2c8;font-weight:bold}.half{background:#fde9b0;font-weight:bold}.none{background:#f7c6c0;font-weight:bold}.muted{color:#777}' +
-      '.block{page-break-inside:avoid}@page{size:A4 landscape;margin:12mm}</style>';
-    var bdos = d.bdos || [];
-    var head = '<h1>Imani Superdealer - ' + esc(t('Fuel & Performance Report')) + '</h1>' +
-      '<div class="muted">' + esc(t('Generated')) + ' ' + esc(d.generated || '') + '</div>';
-    var months = d.monthly || [];
-    var mhead = '<tr><th>' + esc(t('BDO')) + '</th>' + months.map(function (m) { return '<th>' + esc(m.month) + '</th>'; }).join('') + '</tr>';
-    var mrows = bdos.map(function (b) {
-      return '<tr><td>' + esc(b.name) + '</td>' + months.map(function (m) {
-        var r = (m.rows || []).filter(function (x) { return x.bdo === b.username; })[0];
-        return '<td>' + (r && r.score != null ? r.score + '%' : '<span class="muted">-</span>') + '</td>';
-      }).join('') + '</tr>';
-    }).join('');
-    var monthly = '<h2>' + esc(t('Monthly target performance')) + '</h2>' +
-      (months.length ? '<div class="block"><table>' + mhead + mrows + '</table></div>' : '<p class="muted">' + esc(t('No months yet.')) + '</p>');
-    function kv(x) { return x && x.pct != null ? x.pct + '%' : '-'; }
-    var weeks = d.weekly || [];
-    var weekly = '<h2>' + esc(t('Weekly fuel')) + '</h2>' +
-      '<p class="muted">' + esc(t('70% or more of the weekly target earns FULL fuel, 40% to 69% earns HALF, below 40% earns NOTHING.')) + '</p>' +
-      (weeks.map(function (wk) {
-        var wd = wk.week || {};
-        var rows = (wk.rows || []).map(function (r) {
-          if (!r.hasTargets) return '<tr><td>' + esc(r.name) + '</td><td colspan="6" class="muted">' + esc(t('no weekly target set')) + '</td></tr>';
-          var k = r.kpis || {};
-          var cls = r.award === 'full' ? 'full' : (r.award === 'half' ? 'half' : 'none');
-          return '<tr><td>' + esc(r.name) + '</td><td>' + kv(k.serving) + '</td><td>' + kv(k.unique) + '</td><td>' + kv(k.visits) + '</td><td>' + kv(k.activeness) + '</td>' +
-            '<td>' + (r.score == null ? '-' : r.score + '%') + '</td><td class="' + cls + '">' + esc(t(r.awardLabel || '')) + '</td></tr>';
-        }).join('');
-        return '<div class="block"><h3>' + esc(wd.label || '') + ' (' + esc(wd.date_from || '') + ' - ' + esc(wd.date_to || '') + ')</h3><table>' +
-          '<tr><th>' + esc(t('BDO')) + '</th><th>' + esc(t('% of base served')) + '</th><th>' + esc(t('Unique serving')) + '</th><th>' + esc(t('Visits')) + '</th>' +
-          '<th>' + esc(t('Activeness')) + '</th><th>' + esc(t('Weighted')) + '</th><th>' + esc(t('Fuel')) + '</th></tr>' +
-          rows + '</table></div>';
-      }).join('') || '<p class="muted">' + esc(t('No weeks yet.')) + '</p>');
-    return '<!doctype html><html><head><meta charset="utf-8"><title>' + esc(t('Fuel & Performance Report')) + '</title>' + css +
-      '</head><body>' + head + monthly + weekly + '</body></html>';
-  }
 
   /*
    * THE FUEL ALARM.
@@ -7962,48 +7799,6 @@
    * says how many points stand between him and the next tank. Red for
    * nothing, amber for half, green only when he has earned the lot.
    */
-  function fuelAlarmHtml(s) {
-    var award = s.award;
-    var score = s.score;
-    var colour = award === 'full' ? 'var(--ok)' : (award === 'half' ? '#e0a100' : 'var(--bad)');
-    var bg = award === 'full' ? 'rgba(143,209,79,.10)' : (award === 'half' ? 'rgba(224,161,0,.14)' : 'rgba(255,107,94,.16)');
-    var headline = award === 'full' ? t('You have earned FULL FUEL')
-      : (award === 'half' ? t('WARNING - you are on HALF FUEL') : t('ALERT - you are on NO FUEL'));
-    var next = award === 'full'
-      ? t('Stay at 70% or more until the week ends to keep it.')
-      : (award === 'half'
-        ? t('You need') + ' ' + s.toFull + ' ' + t('more points to reach 70% and FULL fuel.')
-        : (score == null
-          ? t('Nothing is counted for you yet this week. Every agent you serve, visit or wake counts.')
-          : t('You need') + ' ' + s.toHalf + ' ' + t('more points to reach 40% and HALF fuel - 70% for FULL.')));
-    return '<div role="alert" style="border:2px solid ' + colour + ';background:' + bg + ';border-radius:14px;padding:12px 16px;margin:0 0 12px">' +
-      '<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">' +
-      '<span style="font-size:30px;font-weight:800;line-height:1;color:' + colour + '">' + (score == null ? 0 : score) + '%</span>' +
-      '<div style="flex:1;min-width:200px">' +
-      '<div style="font-size:17px;font-weight:800;color:' + colour + '">' + esc(headline) + '</div>' +
-      '<div class="note">' + t('As of today') + ' ' + esc(s.today || '') +
-      (s.week ? ' &middot; ' + esc(s.week.label || '') : '') +
-      (s.daysLeft != null ? ' &middot; ' + s.daysLeft + ' ' + t('days left in the week') : '') + '</div>' +
-      '<div style="margin-top:2px"><b>' + esc(next) + '</b></div>' +
-      '</div></div></div>';
-  }
-  function fuelAlarmLoad() {
-    var el = elById('fuelAlarm'); if (!el) return;
-    if (!state.user || !isFieldUser()) { el.innerHTML = ''; return; }
-    /* The dashboard carries the full week panel - bars, targets and all - so
-     * the strip would be the same fuel figure twice on one screen. It shows
-     * everywhere else, which is what 'always visible' was actually for. */
-    if (state.tab === 'dashboard') { el.innerHTML = ''; return; }
-    api('fuel_status', { silent: true }).then(function (d) {
-      var box = elById('fuelAlarm'); if (!box) return;
-      box.innerHTML = (d && d.week && d.hasTargets) ? fuelAlarmHtml(d) : '';
-    }, function () {});
-  }
-  function fuelAwardPill(r) {
-    if (!r || r.score == null) return '<span class="pill dim">-</span>';
-    var cls = r.award === 'full' ? 'ok' : (r.award === 'half' ? 'gold' : 'bad');
-    return '<span class="pill ' + cls + '">' + t(r.awardLabel || '') + '</span>';
-  }
 
   function viewTargets(v) {
     var m0 = state.month || state.openMonth || curMonth();
@@ -9858,41 +9653,11 @@
     }
     if (a === 'pwd') { pwdModal(); return; }
     if (a === 'pwdSave') { pwdSave(); return; }
-    if (a === 'wkNew') { wkNew(); return; }
-    if (a === 'wkDelete') { wkDelete(); return; }
-    if (a === 'wkSave') { wkSave(); return; }
-    if (a === 'wkSaveAll') { wkSaveAll(false); return; }
-    if (a === 'wkSaveMissing') { wkSaveAll(true); return; }
     if (a === 'awardPartner') { partnerAwardModal(node.getAttribute('data-id'), node.getAttribute('data-name'), node.getAttribute('data-loc')); return; }
     if (a === 'awardGo') { partnerAwardGo(node.getAttribute('data-id')); return; }
     if (a === 'closeModal') { closeModal(); return; }
     if (a === 'dashLoad') { state.month = elById('dashMonth').value; renderTab(); return; }
     if (a === 'liveLoad') { liveTodayLoad(); return; }
-    if (a === 'flagAnswer') {
-      var fid = node.getAttribute('data-id'), fr = node.getAttribute('data-r');
-      if (fr === 'CONFIRMED') {
-        api('flag_respond', { body: { id: Number(fid), response: 'CONFIRMED' } })
-          .then(function () { toast(t('Answer sent to the OM'), 'ok'); renderTab(); })
-          .catch(function (e2) { toast(e2.message, 'err'); });
-        return;
-      }
-      openModal('<h2>' + svg('alert') + ' ' + t('Why is this flag wrong?') + '</h2>' +
-        '<p class="note">' + esc(node.getAttribute('data-agent') || '') + ' &middot; ' +
-        t('Explain what really happened - the OM reads this before deciding.') + '</p>' +
-        '<div class="field"><label>' + t('Your explanation') + '</label><input id="flNote" maxlength="255" placeholder="' + esc(t('e.g. I served him on the 22nd, receipt attached')) + '"></div>' +
-        '<div class="row" style="justify-content:flex-end;margin-top:12px">' +
-        '<button class="ghost" data-action="closeModal">' + t('Cancel') + '</button>' +
-        '<button class="btn" data-action="flagDisputeGo" data-id="' + fid + '">' + t('Send answer') + '</button></div>');
-      return;
-    }
-    if (a === 'flagDisputeGo') {
-      var fnote = elById('flNote').value.trim();
-      if (!fnote) { toast(t('Write why you disagree - the OM reads this'), 'warn'); return; }
-      api('flag_respond', { body: { id: Number(node.getAttribute('data-id')), response: 'DISPUTED', note: fnote } })
-        .then(function () { closeModal(); toast(t('Answer sent to the OM'), 'ok'); renderTab(); })
-        .catch(function (e2) { toast(e2.message, 'err'); });
-      return;
-    }
     if (a === 'baseBand') { state._baseBand = node.getAttribute('data-b'); renderTab(); return; }
     if (a === 'accelClaim') {
       /* tap-and-CONFIRM, like the KPI chips */
@@ -10183,6 +9948,19 @@
     }
     if (a === 'dlMode') { state._dlMode = node.getAttribute('data-v'); state._dlCols = dlCols(); state._dlW = dlWeights(); dlPaint(); return; }
     if (a === 'dlPic') { dlPic(node.getAttribute('data-v')); return; }
+    if (a === 'bkProofs') {
+      var bkM = document.querySelector('select.bkMonth');
+      toast(t('The archive is being built - the download starts when it is ready. Big folders take a minute.'), 'ok');
+      dlDirect('api.php?action=backup_proofs' + (bkM && bkM.value ? '&month=' + encodeURIComponent(bkM.value) : ''),
+               'imani-receipt-photos.zip');
+      return;
+    }
+    if (a === 'bkDb') {
+      if (!window.confirm(t('This copy carries every password and authenticator secret in the company. Keep it somewhere private, and never on a shared computer. Take it?'))) return;
+      toast(t('The copy is being written - the download starts when it is ready.'), 'ok');
+      dlDirect('api.php?action=backup_db', 'imani-database.sql');
+      return;
+    }
     if (a === 'dlTill') { dlTill(node.getAttribute('data-v')); return; }
     if (a === 'dlGo') {
       var dlI = dlItem(node.getAttribute('data-k'));
@@ -10192,6 +9970,7 @@
         var dlB = dlRow.querySelector('.dlBdo'); if (dlB) dlP.bdo = dlB.value;
         var dlS = dlRow.querySelector('.dlSweep'); if (dlS) dlP.sweep = dlS.value;
         var dlD = dlRow.querySelector('.dlDate'); if (dlD) dlP.date = dlD.value;
+        var dlX = dlRow.querySelector('.dlSel'); if (dlX) dlP.sel = dlX.value;
       }
       dlI.run(dlP);
       return;
@@ -10396,7 +10175,6 @@
     if (a === 'swCancel') { sweepCancel(); return; }
     if (a === 'swCreate') { sweepCreate(); return; }
     if (a === 'swClose') { sweepClose(node.getAttribute('data-id')); return; }
-    if (a === 'fuelPrint') { fuelPrint(); return; }
     if (a === 'fuelMonthLoad') { fuelMonthLoad(); return; }
     if (a === 'actRecruit') { actRecruit(); return; }
     if (a === 'actTab') { state._actTab = node.getAttribute('data-t'); elById('actBox').innerHTML = activenessHtml(state._act); return; }
@@ -10483,8 +10261,6 @@
       return;
     }
     if (n && n.getAttribute && n.getAttribute('data-change') === 'swPick') { sweepAdminLoad(n.value); return; }
-    if (n && n.getAttribute && n.getAttribute('data-change') === 'wkPick') { state._weekId = n.value; weekBodyLoad(); return; }
-    if (n && n.getAttribute && n.getAttribute('data-change') === 'wkBdoPick') { state._wkBdo = n.value; weekBodyLoad(); return; }
     if (n && n.getAttribute && n.getAttribute('data-change') === 'uRole') { uPatch(n.getAttribute('data-id'), { role: n.value }); return; }
     if (n && n.getAttribute && n.getAttribute('data-change') === 'uSpec') { uPatch(n.getAttribute('data-id'), { specialty: n.value }); return; }
     if (n && n.getAttribute && n.getAttribute('data-change') === 'dashStation') {
@@ -10518,7 +10294,6 @@
   function onInput(e) {
     if (e.target && e.target.classList && e.target.classList.contains('bt-w')) { btUpdateSum(); return; }
     if (e.target && e.target.classList && e.target.classList.contains('tg-w')) { tgUpdateSum(); return; }
-    if (e.target && e.target.classList && e.target.classList.contains('wk-w')) { wkUpdateSum(); return; }
     if (e.target && ['flSearch','flBdo','flKpi','flStatus'].indexOf(e.target.id) >= 0) { flApply(); return; }
     if (e.target && e.target.id === 'agentSearch') {
       /* live search from the first letter, tight debounce for speed */

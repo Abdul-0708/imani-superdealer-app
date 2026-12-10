@@ -351,6 +351,148 @@ try {
       respond($rows);
     }
 
+    /*
+     * ================= THE OFFICE'S OWN COPY (v2.7) =================
+     *
+     * What the office is about to pull, before it pulls it: how many tables
+     * and rows the database holds, how many receipt photos are on disk and
+     * what they weigh, and which months those photos belong to. A manager who
+     * can see this can decide whether to take the whole folder or one month.
+     */
+    case 'backup_state': {
+      $u = require_auth(); require_manager($u);
+      $tables = array(); $rows = 0;
+      foreach (db()->query('SHOW FULL TABLES WHERE Table_type = "BASE TABLE"')->fetchAll(PDO::FETCH_NUM) as $r) {
+        $t = $r[0];
+        $n = 0;
+        try { $n = (int)db()->query('SELECT COUNT(*) FROM `' . str_replace('`', '', $t) . '`')->fetchColumn(); }
+        catch (Exception $e) { $n = 0; }
+        $tables[] = array('name' => $t, 'rows' => $n);
+        $rows += $n;
+      }
+      $disk = proofs_on_disk();
+      $months = array();
+      try {
+        $q = db()->query('SELECT month, COUNT(*) n FROM agent_month_kpi WHERE proof <> "" GROUP BY month ORDER BY month DESC');
+        foreach ($q->fetchAll() as $r) $months[] = array('month' => $r['month'], 'photos' => (int)$r['n']);
+      } catch (Exception $e) { /* none yet */ }
+      /* has anybody ever actually taken one? The answer is the whole point. */
+      $last = array('db' => '', 'proofs' => '');
+      try {
+        $q = db()->query('SELECT action, MAX(at) m FROM audit
+                          WHERE action IN ("backup_db","backup_proofs") GROUP BY action');
+        foreach ($q->fetchAll() as $r) $last[$r['action'] === 'backup_db' ? 'db' : 'proofs'] = (string)$r['m'];
+      } catch (Exception $e) { /* no audit rows yet */ }
+      /* the two files are not equals: one is the MD's own */
+      respond(array(
+        'last' => $last,
+        'tables' => $tables, 'tableCount' => count($tables), 'rows' => $rows,
+        'proofs' => array('files' => $disk['files'], 'bytes' => $disk['bytes']),
+        'months' => $months,
+        'mayTakeDb' => in_array((string)$u['role'], array('superadmin', 'md'), true),
+        'version' => APP_VERSION,
+      ));
+    }
+
+    /*
+     * THE WHOLE DATABASE, AS ONE SQL FILE.
+     *
+     * The MD's own, and nobody else's: a full copy carries every user row,
+     * password hash and authenticator secret in the company. It is streamed,
+     * not built in memory, because a shared host has neither the memory nor
+     * the patience for the other way.
+     */
+    case 'backup_db': {
+      $u = require_auth(); require_manager($u);
+      if (!in_array((string)$u['role'], array('superadmin', 'md'), true)) {
+        fail('A full database copy carries every password in the company, so it is the MD\'s own to take', 403);
+      }
+      audit($u['id'], 'backup_db', 'full database copy taken');
+      @set_time_limit(0);
+      while (ob_get_level() > 0) { @ob_end_clean(); }
+      header('Content-Type: application/sql; charset=utf-8');
+      header('Content-Disposition: attachment; filename="imani-database-' . date('Y-m-d-Hi') . '.sql"');
+      header('X-Content-Type-Options: nosniff');
+      header('Cache-Control: private, no-store');
+      sql_dump_stream();
+      exit;
+    }
+
+    /*
+     * EVERY RECEIPT PHOTO, IN A FOLDER TREE ANYBODY CAN READ.
+     *
+     * One folder per month, then per officer, and each photo named for the
+     * agent it proves - so the archive is still evidence a year from now with
+     * no app to open it. A manifest and a short note ride along for the same
+     * reason. Files on disk that no mark points at any more are kept too,
+     * under "not linked to a mark": a backup that silently leaves something
+     * behind is not a backup.
+     */
+    case 'backup_proofs': {
+      $u = require_auth(); require_manager($u);
+      $month = preg_match('/^\d{4}-\d{2}$/', (string)($_GET['month'] ?? '')) ? (string)$_GET['month'] : '';
+      $disk = proofs_on_disk();
+      $dir = $disk['dir'];
+      $rows = proof_rows($month);
+      $entries = array();
+      $seen = array();
+      $csv = array('month,officer,agent account,agent name,branch,what was proved,taken,file,note');
+      foreach ($rows as $r) {
+        $f = preg_replace('/[^a-z0-9.]/', '', (string)$r['proof']);
+        if ($f === '' || !isset($disk['names'][$f])) continue;      /* row points at nothing on disk */
+        if (isset($seen[$f])) continue;                             /* two marks, one photo */
+        $seen[$f] = true;
+        $ext = strtolower((string)pathinfo($f, PATHINFO_EXTENSION));
+        if ($ext === '') $ext = 'jpg';
+        $what = $r['kpi'] === 'served' ? 'served' : 'waked';
+        $name = zip_safe_part($r['month']) . '/' . zip_safe_part($r['bdo']) . '/'
+              . zip_safe_part(((string)$r['acc'] !== '' ? $r['acc'] . ' - ' : '')
+                              . ((string)$r['agent_name'] !== '' ? $r['agent_name'] : 'agent')
+                              . ' - ' . $what) . '.' . $ext;
+        if (isset($entries[$name])) $name = substr($name, 0, -strlen($ext) - 1) . substr($f, 0, 6) . '.' . $ext;
+        $entries[$name] = zip_entry_file($name, $dir . '/' . $f);
+        $csv[] = csv_line(array($r['month'], $r['bdo'], (string)$r['acc'], (string)$r['agent_name'],
+                                (string)$r['branch'], $what, (string)$r['at'], $f, (string)$r['proof_note']));
+      }
+      /* orphans - only when the whole folder was asked for */
+      if ($month === '') {
+        foreach (array_keys($disk['names']) as $f) {
+          if (isset($seen[$f])) continue;
+          $name = 'not linked to a mark/' . $f;
+          $entries[$name] = zip_entry_file($name, $dir . '/' . $f);
+          $csv[] = csv_line(array('', '', '', '', '', 'not linked to a mark', '', $f, ''));
+        }
+      }
+      $list = array_values($entries);
+      if (!count($list)) fail($month !== '' ? 'No receipt photos for that month' : 'There are no receipt photos yet', 404);
+      if (count($list) > 60000) fail('Too many photos for one archive - take it one month at a time', 400);
+      $readme = "IMANI SUPERDEALER - receipt photos\n"
+              . 'Taken ' . date('Y-m-d H:i') . ' by ' . $u['username'] . "\n"
+              . ($month !== '' ? 'Month: ' . $month . "\n" : "Every month this app holds.\n")
+              . count($list) . " photos.\n\n"
+              . "One folder per month, then one per officer. Each photo is named for the\n"
+              . "agent it belongs to and what it proved - served, or waked. manifest.csv\n"
+              . "lists every one with the date it was taken and any note the officer left.\n\n"
+              . "These pictures are the evidence behind the ticks in the app. Keep this\n"
+              . "archive somewhere that is not the hosting account.\n";
+      $head = array(zip_entry_text('README.txt', $readme),
+                    zip_entry_text('manifest.csv', "\xEF\xBB\xBF" . implode("\r\n", $csv) . "\r\n"));
+      $list = array_merge($head, $list);
+      $bytes = zip_total_bytes($list);
+      if ($bytes > 3221225472) fail('That would be over 3 GB - take it one month at a time', 400);
+      audit($u['id'], 'backup_proofs', ($month !== '' ? $month : 'all months') . ' - ' . count($list) . ' files');
+      @set_time_limit(0);
+      while (ob_get_level() > 0) { @ob_end_clean(); }
+      header('Content-Type: application/zip');
+      header('Content-Disposition: attachment; filename="imani-receipt-photos-'
+             . ($month !== '' ? $month : 'all') . '-' . date('Y-m-d') . '.zip"');
+      header('Content-Length: ' . $bytes);
+      header('X-Content-Type-Options: nosniff');
+      header('Cache-Control: private, no-store');
+      zip_stream($list);
+      exit;
+    }
+
     /* ================= MONTHS ================= */
 
     case 'months': {
@@ -486,29 +628,6 @@ try {
       if ($wr === 'photo' || $wr === 'photo_or_note') setting_set('wake_receipt', $wr);
       audit($u['id'], 'dashboard_settings', implode(',', $chosen) . ' apk>=' . $apkV . ' receipt=' . $sr);
       respond(array('ok' => true));
-    }
-
-    /*
-     * Inactive agents panel (visible to every BDO and management):
-     *   all  = every agent reading INACTIVE in the current month's file
-     *   lost = the subset who were ACTIVE the previous month (rescue first!)
-     */
-    case 'inactive_agents': {
-      $u = require_auth();
-      if (!can($u, 'agents', 'v') && !can($u, 'mybase', 'v')) fail('No access', 403);
-      $month = open_month();
-      /* No placeholder in this statement - passing $month made PDO throw
-       * "invalid parameter number" on every call, which the router turned into
-       * a generic database error and the panel swallowed. The sleeping-agent
-       * list has been coming back empty ever since. */
-      $st = db()->prepare('SELECT id, acc, name, phone, branch, station, physical_location, act_prev
-                           FROM agents WHERE act_current = "INACTIVE"
-                           ORDER BY station, (act_prev = "ACTIVE") DESC, name LIMIT 500');
-      $st->execute();
-      $all = $st->fetchAll();
-      $lost = array_values(array_filter($all, function ($a) { return $a['act_prev'] === 'ACTIVE'; }));
-      respond(array('month' => $month, 'all' => $all, 'lost' => $lost,
-                    'counts' => array('all' => count($all), 'lost' => count($lost))));
     }
 
     /* ================= AGENTS ================= */
@@ -1245,18 +1364,6 @@ try {
       respond(array('ok' => true, 'verdict' => $verdict, 'bdo' => $row['bdo']));
     }
 
-    /* Every ruling made this month, newest first - the OM's own record. */
-    case 'proof_verdicts': {
-      $u = require_auth();
-      if (!is_manager($u)) fail('Management access only', 403);
-      $month = preg_match('/^\d{4}-\d{2}$/', (string)($_GET['month'] ?? '')) ? $_GET['month'] : open_month();
-      $q = db()->prepare('SELECT v.*, a.name agent_name, a.acc FROM proof_verdicts v
-                          LEFT JOIN agents a ON a.id = v.agent_id
-                          WHERE v.month = ? ORDER BY v.id DESC LIMIT 300');
-      $q->execute(array($month));
-      respond(array('month' => $month, 'rows' => $q->fetchAll()));
-    }
-
     /*
      * THE OFFICE-WIDE NOTICE.
      *
@@ -1952,54 +2059,6 @@ try {
       respond(array('ok' => true, 'count' => $n));
     }
 
-    case 'high_earners_get': {
-      $u = require_auth();
-      if (!can($u, 'mybase', 'v') && !can($u, 'agents', 'v')) fail('No access', 403);
-      $month = open_month();
-      $station = strtoupper(trim((string)($_GET['station'] ?? '')));
-      $stations = array();
-      foreach (db()->query('SELECT DISTINCT station FROM high_earners ORDER BY station')->fetchAll() as $r) {
-        if ($r['station'] !== '') $stations[] = $r['station'];
-      }
-      $stations = perf_stations_filter($stations, $month);
-      $sql = 'SELECT h.acc, h.name AS he_name, h.commission, h.station,
-                     a.id AS agent_id, a.name AS agent_name, a.phone, a.branch, a.physical_location,
-                     (k.agent_id IS NOT NULL) AS served
-              FROM high_earners h
-              LEFT JOIN agents a ON a.acc = h.acc
-              LEFT JOIN agent_month_kpi k ON k.agent_id = a.id AND k.month = ? AND k.kpi = "served"';
-      $vals = array($month);
-      $sql .= ' WHERE 1' . perf_station_sql('h', $month);
-      if ($station !== '') { $sql .= ' AND h.station = ?'; $vals[] = $station; }
-      $sql .= ' ORDER BY h.commission DESC';
-      $q = db()->prepare($sql);
-      $q->execute($vals);
-      /* Commission amounts are for MANAGEMENT eyes only. A field user (BDO)
-       * gets the band letter (LIST A/B/C/D/E) and nothing else - the exact
-       * figure never leaves the server for him. */
-      $showMoney = is_manager($u);
-      $bands = array('A' => array(), 'B' => array(), 'C' => array(), 'D' => array(), 'E' => array());
-      $servedCount = 0; $total = 0;
-      foreach ($q->fetchAll() as $r) {
-        $total++;
-        if ((int)$r['served']) { $servedCount++; continue; } /* only the NOT-served show */
-        $c = (float)$r['commission'];
-        $band = $c > 2000000 ? 'A' : ($c > 1000000 ? 'B' : ($c > 500000 ? 'C' : ($c > 100000 ? 'D' : 'E')));
-        $row = array(
-          'acc' => $r['acc'], 'name' => ($r['agent_name'] !== null && $r['agent_name'] !== '') ? $r['agent_name'] : $r['he_name'],
-          'station' => $r['station'],
-          'agentId' => $r['agent_id'] !== null ? (int)$r['agent_id'] : 0,
-          'phone' => (string)$r['phone'], 'branch' => (string)$r['branch'],
-          'location' => (string)$r['physical_location'],
-        );
-        if ($showMoney) $row['commission'] = (float)$r['commission'];
-        $bands[$band][] = $row;
-      }
-      respond(array('month' => $month, 'station' => $station, 'stations' => $stations,
-                    'bands' => $bands, 'total' => $total, 'servedAlready' => $servedCount,
-                    'showMoney' => $showMoney));
-    }
-
     /* ============ BDO SAVED PLACES (route dropdown) ============ */
     case 'places_get': {
       $u = require_auth(); require_perm($u, 'mybase', 'v');
@@ -2013,12 +2072,6 @@ try {
       $p = mb_substr(trim((string)bval('place')), 0, 160);
       if ($p === '') fail('Type the place name');
       db()->prepare('INSERT IGNORE INTO bdo_places (bdo, place) VALUES (?,?)')->execute(array($u['username'], $p));
-      respond(array('ok' => true));
-    }
-
-    case 'place_delete': {
-      $u = require_auth(); require_perm($u, 'mybase', 'e');
-      db()->prepare('DELETE FROM bdo_places WHERE id = ? AND bdo = ?')->execute(array((int)bval('id'), $u['username']));
       respond(array('ok' => true));
     }
 
@@ -2085,26 +2138,6 @@ try {
       $pending = 0;
       foreach ($rows as $r) if ($r['bdo_response'] === '') $pending++;
       respond(array('month' => $month, 'rows' => $rows, 'pending' => $pending));
-    }
-
-    case 'flag_respond': {
-      $u = require_auth(); require_perm($u, 'mybase', 'e');
-      /* A FLAG IS THE OM'S TO JUDGE. An officer sees the flags against him;
-       * he does not answer, dispute or otherwise change them. */
-      if (!is_manager($u)) fail('Flags are reviewed by the OM', 403);
-      $id = (int)bval('id');
-      $resp = bval('response') === 'DISPUTED' ? 'DISPUTED' : 'CONFIRMED';
-      $note = mb_substr(trim((string)bval('note')), 0, 255);
-      if ($resp === 'DISPUTED' && $note === '') fail('Write why you disagree - the OM reads this');
-      $st = db()->prepare('SELECT bdo FROM flags WHERE id = ?');
-      $st->execute(array($id));
-      $f = $st->fetch();
-      if (!$f) fail('Flag not found', 404);
-      if ($f['bdo'] !== $u['username']) fail('That flag is not yours', 403);
-      db()->prepare('UPDATE flags SET bdo_response = ?, bdo_note = ?, responded_at = NOW() WHERE id = ?')
-          ->execute(array($resp, $note, $id));
-      audit($u['id'], 'flag_respond', 'id=' . $id . ' ' . $resp);
-      respond(array('ok' => true, 'response' => $resp));
     }
 
     /* A BDO's OWN live day - read-only motivation feed on his dashboard. */
@@ -3555,275 +3588,6 @@ try {
         'average' => $scored > 0 ? (int)round($acc / $scored) : null,
         'monthsScored' => $scored, 'best' => $best, 'worst' => $worst,
       ));
-    }
-
-    /*
-     * ===================== THE WEEK =====================
-     *
-     * Fuel is issued weekly, so it has to be earned weekly, and nothing in the
-     * app could say what a man had to do by Friday - every target was
-     * month-shaped. A week here is whatever span of dates the OM says it is,
-     * because the office does not always run Monday to Sunday and a rule that
-     * pretends otherwise gets worked around instead of followed.
-     */
-    case 'weeks_get': {
-      $u = require_auth();
-      $rows = db()->query('SELECT * FROM weeks ORDER BY date_from DESC LIMIT 60')->fetchAll();
-      respond(array('weeks' => $rows, 'today' => date('Y-m-d')));
-    }
-
-    case 'week_save': {
-      $u = require_auth(); require_perm($u, 'targets', 'e');
-      $from = trim((string)bval('from'));
-      $to   = trim((string)bval('to'));
-      $d = '/^\d{4}-\d{2}-\d{2}$/';
-      if (!preg_match($d, $from) || !preg_match($d, $to)) fail('Give both dates as YYYY-MM-DD');
-      if ($to < $from) fail('The week cannot end before it starts');
-      /* A span nobody would mean on purpose is nearly always a typo in the
-       * year, and it would silently swallow months of work into one week. */
-      if ((strtotime($to) - strtotime($from)) > 60 * 86400) fail('That span is over 60 days - check the dates');
-      $label = mb_substr(trim((string)bval('label')), 0, 40);
-      if ($label === '') $label = $from . ' to ' . $to;
-      /* the month a week belongs to is the month it STARTS in - a week that
-       * straddles the turn is still the week it began */
-      $month = substr($from, 0, 7);
-      $id = (int)num(bval('id'));
-      if ($id > 0) {
-        db()->prepare('UPDATE weeks SET label = ?, month = ?, date_from = ?, date_to = ? WHERE id = ?')
-            ->execute(array($label, $month, $from, $to, $id));
-      } else {
-        $ex = db()->prepare('SELECT id FROM weeks WHERE date_from = ? AND date_to = ?');
-        $ex->execute(array($from, $to));
-        if ($r = $ex->fetch()) { $id = (int)$r['id']; }
-        else {
-          db()->prepare('INSERT INTO weeks (label, month, date_from, date_to) VALUES (?,?,?,?)')
-              ->execute(array($label, $month, $from, $to));
-          $id = (int)db()->lastInsertId();
-        }
-      }
-      audit($u['id'], 'week_save', $label . ' ' . $from . '..' . $to);
-      respond(array('ok' => true, 'id' => $id, 'label' => $label, 'month' => $month));
-    }
-
-    case 'week_delete': {
-      $u = require_auth(); require_perm($u, 'targets', 'e');
-      $id = (int)num(bval('id'));
-      if ($id <= 0) fail('Which week?');
-      db()->prepare('DELETE FROM weekly_targets WHERE week_id = ?')->execute(array($id));
-      db()->prepare('DELETE FROM weeks WHERE id = ?')->execute(array($id));
-      audit($u['id'], 'week_delete', 'week=' . $id);
-      respond(array('ok' => true));
-    }
-
-    case 'weekly_targets_get': {
-      $u = require_auth(); require_perm($u, 'targets', 'v');
-      $wid = (int)num(isset($_GET['weekId']) ? $_GET['weekId'] : 0);
-      $wq = db()->prepare('SELECT * FROM weeks WHERE id = ?');
-      $wq->execute(array($wid));
-      $week = $wq->fetch();
-      if (!$week) fail('No such week', 404);
-      $tq = db()->prepare('SELECT * FROM weekly_targets WHERE week_id = ?');
-      $tq->execute(array($wid));
-      $bdos = db()->query('SELECT username, name FROM users WHERE role = "bdo" AND active = 1 ORDER BY username')->fetchAll();
-      /* his round is the denominator of the serving percentage, so it is shown
-       * next to the target - '25% of 280' is a number the OM can weigh */
-      $rounds = array();
-      foreach ($bdos as $b) $rounds[$b['username']] = week_base_remaining($week['month'], $b['username'], $week['date_from']);
-      respond(array('week' => $week, 'targets' => $tq->fetchAll(), 'bdos' => $bdos, 'rounds' => $rounds));
-    }
-
-    /* One officer's week. Weights total 100, same rule as the month. */
-    case 'weekly_targets_save': {
-      $u = require_auth(); require_perm($u, 'targets', 'e');
-      $wid = (int)num(bval('weekId'));
-      $wq = db()->prepare('SELECT id FROM weeks WHERE id = ?');
-      $wq->execute(array($wid));
-      if (!$wq->fetch()) fail('No such week', 404);
-      $bdo = strtolower(trim((string)bval('bdo')));
-      $bq = db()->prepare("SELECT 1 FROM users WHERE username = ? AND role = 'bdo'");
-      $bq->execute(array($bdo));
-      if ($bdo === '' || !$bq->fetch()) fail('Choose a BDO');
-      $keys = array('visits', 'serving', 'activeness', 'unique');
-      $v = array(); $wsum = 0;
-      foreach ($keys as $k) {
-        $v[$k] = (int)num(bval($k));
-        $v[$k . '_w'] = (int)num(bval($k . '_w'));
-        $wsum += $v[$k . '_w'];
-      }
-      if ($v['serving'] < 0 || $v['serving'] > 100) fail('Serving is a percentage of his round - give 0 to 100');
-      if ($wsum !== 100) fail('Weekly weights must add up to 100% (currently ' . $wsum . '%)');
-      db()->prepare('INSERT INTO weekly_targets (week_id, bdo, visits_target, serving_target, activeness_target, visits_w, serving_w, activeness_w, unique_target, unique_w)
-                     VALUES (?,?,?,?,?,?,?,?,?,?)
-                     ON DUPLICATE KEY UPDATE visits_target=VALUES(visits_target), serving_target=VALUES(serving_target),
-                       activeness_target=VALUES(activeness_target), visits_w=VALUES(visits_w),
-                       serving_w=VALUES(serving_w), activeness_w=VALUES(activeness_w), unique_target=VALUES(unique_target), unique_w=VALUES(unique_w)')
-          ->execute(array($wid, $bdo, $v['visits'], $v['serving'], $v['activeness'],
-                          $v['visits_w'], $v['serving_w'], $v['activeness_w'], $v['unique'], $v['unique_w']));
-      audit($u['id'], 'weekly_targets_save', 'week=' . $wid . ' ' . $bdo);
-      respond(array('ok' => true));
-    }
-
-    /* The same week for everybody - the common case, and the one worth one
-     * click. Serving is a PERCENTAGE of each man's own round, so one figure is
-     * genuinely fair here in a way a flat count of agents would not be. */
-    case 'weekly_targets_save_all': {
-      $u = require_auth(); require_perm($u, 'targets', 'e');
-      $wid = (int)num(bval('weekId'));
-      $wq = db()->prepare('SELECT id FROM weeks WHERE id = ?');
-      $wq->execute(array($wid));
-      if (!$wq->fetch()) fail('No such week', 404);
-      $onlyMissing = (string)bval('onlyMissing') !== '';
-      $keys = array('visits', 'serving', 'activeness', 'unique');
-      $v = array(); $wsum = 0;
-      foreach ($keys as $k) {
-        $v[$k] = (int)num(bval($k));
-        $v[$k . '_w'] = (int)num(bval($k . '_w'));
-        $wsum += $v[$k . '_w'];
-      }
-      if ($v['serving'] < 0 || $v['serving'] > 100) fail('Serving is a percentage of his round - give 0 to 100');
-      if ($wsum !== 100) fail('Weekly weights must add up to 100% (currently ' . $wsum . '%)');
-      $bdos = db()->query('SELECT username FROM users WHERE role = "bdo" AND active = 1')->fetchAll();
-      if (!$bdos) fail('There are no active BDO accounts to set');
-      $have = array();
-      $hq = db()->prepare('SELECT bdo FROM weekly_targets WHERE week_id = ?');
-      $hq->execute(array($wid));
-      foreach ($hq->fetchAll() as $r) $have[$r['bdo']] = true;
-      $ins = db()->prepare('INSERT INTO weekly_targets (week_id, bdo, visits_target, serving_target, activeness_target, visits_w, serving_w, activeness_w, unique_target, unique_w)
-                            VALUES (?,?,?,?,?,?,?,?,?,?)
-                            ON DUPLICATE KEY UPDATE visits_target=VALUES(visits_target), serving_target=VALUES(serving_target),
-                              activeness_target=VALUES(activeness_target), visits_w=VALUES(visits_w),
-                              serving_w=VALUES(serving_w), activeness_w=VALUES(activeness_w), unique_target=VALUES(unique_target), unique_w=VALUES(unique_w)');
-      $set = 0; $skipped = 0;
-      foreach ($bdos as $b) {
-        if ($onlyMissing && isset($have[$b['username']])) { $skipped++; continue; }
-        $ins->execute(array($wid, $b['username'], $v['visits'], $v['serving'], $v['activeness'],
-                            $v['visits_w'], $v['serving_w'], $v['activeness_w'], $v['unique'], $v['unique_w']));
-        $set++;
-      }
-      audit($u['id'], 'weekly_targets_save_all', 'week=' . $wid . ' set=' . $set . ' kept=' . $skipped);
-      respond(array('ok' => true, 'set' => $set, 'kept' => $skipped));
-    }
-
-    /*
-     * WHAT EACH MAN EARNED THIS WEEK, AND THEREFORE HIS FUEL.
-     *
-     * A BDO sees his own line and nothing else - fuel is his own business and
-     * a league table of it would be read as one. The OM sees everybody.
-     */
-    /*
-     * THE OFFICER'S OWN FUEL, AS OF TODAY.
-     *
-     * The alarm above his screen reads this. It is the running week - the one
-     * whose dates contain today - scored by the same function the OM's table
-     * uses, so the officer and the office are never looking at two different
-     * numbers for the same man.
-     */
-    case 'fuel_status': {
-      $u = require_auth();
-      $today = date('Y-m-d');
-      $wq = db()->prepare('SELECT * FROM weeks WHERE date_from <= ? AND date_to >= ? ORDER BY date_from DESC LIMIT 1');
-      $wq->execute(array($today, $today));
-      $week = $wq->fetch();
-      if (!$week) respond(array('week' => null, 'hasTargets' => false, 'today' => $today));
-      $tq = db()->prepare('SELECT * FROM weekly_targets WHERE week_id = ? AND bdo = ?');
-      $tq->execute(array((int)$week['id'], $u['username']));
-      $tg = $tq->fetch();
-      if (!$tg) respond(array('week' => $week, 'hasTargets' => false, 'today' => $today));
-      $sc = week_score(week_actuals($week['date_from'], $week['date_to'], $u['username']), $tg,
-                       week_base_remaining($week['month'], $u['username'], $week['date_from']));
-      $daysLeft = max(0, (int)floor((strtotime($week['date_to']) - strtotime($today)) / 86400));
-      respond(array('week' => $week, 'hasTargets' => true, 'today' => $today, 'daysLeft' => $daysLeft) + $sc);
-    }
-
-    /*
-     * EVERYTHING, FOR PAPER.
-     *
-     * Every month's weighted score for every officer, and every week's fuel
-     * award, in one call - computed by the same functions the screens use,
-     * because a printed sheet that disagrees with the screen is worse than no
-     * sheet. Capped at two years of months and sixty weeks so a long-running
-     * office does not time out the shared host on one click.
-     */
-    case 'fuel_report': {
-      $u = require_auth(); require_perm($u, 'targets', 'v');
-      $bdos = db()->query('SELECT username, name, specialty FROM users WHERE role = "bdo" AND active = 1 ORDER BY name')->fetchAll();
-
-      $weeks = array_reverse(db()->query('SELECT * FROM weeks ORDER BY date_from DESC LIMIT 60')->fetchAll());
-      $wt = db()->prepare('SELECT * FROM weekly_targets WHERE week_id = ? AND bdo = ?');
-      $weekly = array();
-      foreach ($weeks as $w) {
-        $rows = array();
-        foreach ($bdos as $b) {
-          $wt->execute(array((int)$w['id'], $b['username']));
-          $tg = $wt->fetch();
-          if (!$tg) { $rows[] = array('bdo' => $b['username'], 'name' => $b['name'], 'hasTargets' => false); continue; }
-          $sc = week_score(week_actuals($w['date_from'], $w['date_to'], $b['username']), $tg,
-                           week_base_remaining($w['month'], $b['username'], $w['date_from']));
-          $rows[] = array('bdo' => $b['username'], 'name' => $b['name'], 'hasTargets' => true,
-                          'score' => $sc['score'], 'award' => $sc['award'], 'awardLabel' => $sc['awardLabel'],
-                          'kpis' => $sc['kpis']);
-        }
-        $weekly[] = array('week' => $w, 'rows' => $rows);
-      }
-
-      $months = array_reverse(db()->query('SELECT month, status FROM months ORDER BY month DESC LIMIT 24')->fetchAll());
-      $mt = db()->prepare('SELECT * FROM bdo_targets WHERE month = ? AND bdo = ?');
-      $monthly = array();
-      foreach ($months as $m) {
-        $rows = array();
-        foreach ($bdos as $b) {
-          $mt->execute(array($m['month'], $b['username']));
-          $tg = $mt->fetch();
-          if (!$tg) { $rows[] = array('bdo' => $b['username'], 'score' => null, 'hasTargets' => false); continue; }
-          $sm = $b['specialty'] === 'activeness'
-            ? bdo_score_specialist(bdo_scored_actuals($m['month'], $b['username']), $tg)
-            : bdo_score(bdo_scored_actuals($m['month'], $b['username']), $tg);
-          $rows[] = array('bdo' => $b['username'], 'score' => $sm['score'], 'hasTargets' => true);
-        }
-        $monthly[] = array('month' => $m['month'], 'status' => $m['status'], 'rows' => $rows);
-      }
-      audit($u['id'], 'fuel_report', 'weeks=' . count($weeks) . ' months=' . count($months));
-      respond(array('generated' => date('Y-m-d H:i'), 'bdos' => $bdos, 'weekly' => $weekly, 'monthly' => $monthly));
-    }
-
-    case 'weekly_performance': {
-      $u = require_auth();
-      $wid = (int)num(isset($_GET['weekId']) ? $_GET['weekId'] : 0);
-      $wq = db()->prepare('SELECT * FROM weeks WHERE id = ?');
-      $wq->execute(array($wid));
-      $week = $wq->fetch();
-      if (!$week) fail('No such week', 404);
-      $mine = !can($u, 'targets', 'v');
-      if ($mine) {
-        $bdos = array(array('username' => $u['username'], 'name' => $u['name']));
-      } else {
-        $bdos = db()->query('SELECT username, name FROM users WHERE role = "bdo" AND active = 1 ORDER BY username')->fetchAll();
-      }
-      $tq = db()->prepare('SELECT * FROM weekly_targets WHERE week_id = ? AND bdo = ?');
-      $out = array();
-      foreach ($bdos as $b) {
-        $tq->execute(array($wid, $b['username']));
-        $t = $tq->fetch();
-        if (!$t) {
-          $out[] = array('bdo' => $b['username'], 'name' => $b['name'], 'hasTargets' => false,
-                         'score' => null, 'fuelPct' => null, 'kpis' => new stdClass());
-          continue;
-        }
-        $sc = week_score(week_actuals($week['date_from'], $week['date_to'], $b['username']), $t,
-                         week_base_remaining($week['month'], $b['username'], $week['date_from']));
-        $out[] = array('bdo' => $b['username'], 'name' => $b['name'], 'hasTargets' => true,
-                       'score' => $sc['score'], 'fuelPct' => $sc['fuelPct'], 'kpis' => $sc['kpis'],
-                       'baseCount' => $sc['baseCount'], 'servedPct' => $sc['servedPct'],
-                       'award' => $sc['award'], 'awardLabel' => $sc['awardLabel'],
-                       'toFull' => $sc['toFull'], 'toHalf' => $sc['toHalf']);
-      }
-      usort($out, function ($a, $b) {
-        $as = $a['score'] === null ? -1 : $a['score'];
-        $bs = $b['score'] === null ? -1 : $b['score'];
-        if ($as !== $bs) return $bs - $as;
-        return strcmp($a['name'], $b['name']);
-      });
-      respond(array('week' => $week, 'rows' => $out, 'mine' => $mine));
     }
 
     /*
@@ -5828,38 +5592,6 @@ try {
 
       respond(array('month' => $month, 'rank' => $rank, 'flags' => $mismatched,
                     'matched' => $matched, 'grid' => $grid));
-    }
-
-    /* BDO ranking for a day / ISO week / month: unique served, visits, activeness, APK. */
-    case 'rank_get': {
-      $u = require_auth();
-      $period = (string)($_GET['period'] ?? 'daily');
-      $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date'] ?? '')) ? $_GET['date'] : date('Y-m-d');
-      if ($period === 'weekly') {
-        $ts = strtotime($date);
-        $from = date('Y-m-d', strtotime('monday this week', $ts));
-        $to = date('Y-m-d', strtotime('sunday this week', $ts));
-      } elseif ($period === 'monthly') {
-        $from = substr($date, 0, 7) . '-01';
-        $to = date('Y-m-t', strtotime($from));
-      } else { $from = $date; $to = $date; }
-      $st = db()->prepare('SELECT bdo, kpi, COUNT(*) n FROM agent_month_kpi
-                           WHERE DATE(at) BETWEEN ? AND ? AND bdo NOT IN ("partners","unassigned")
-                           GROUP BY bdo, kpi');
-      $st->execute(array($from, $to));
-      $byBdo = array(); $hasApk = false;
-      foreach ($st->fetchAll() as $r) {
-        if (!isset($byBdo[$r['bdo']])) $byBdo[$r['bdo']] = array('bdo' => $r['bdo'], 'served' => 0, 'visit' => 0, 'active' => 0, 'apk' => 0);
-        $byBdo[$r['bdo']][$r['kpi']] = (int)$r['n'];
-        if ($r['kpi'] === 'apk') $hasApk = true;
-      }
-      $names = array();
-      foreach (db()->query('SELECT username, name FROM users')->fetchAll() as $n) $names[$n['username']] = $n['name'];
-      $rows = array_values($byBdo);
-      foreach ($rows as &$r2) { $r2['name'] = isset($names[$r2['bdo']]) ? $names[$r2['bdo']] : $r2['bdo']; }
-      unset($r2);
-      usort($rows, function ($a, $b) { return ($b['served'] - $a['served']) ?: ($b['visit'] - $a['visit']); });
-      respond(array('period' => $period, 'from' => $from, 'to' => $to, 'hasApk' => $hasApk, 'rows' => $rows));
     }
 
     /* ================= PHYSICAL LOCATION TOOLS ================= */

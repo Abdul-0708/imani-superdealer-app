@@ -5,6 +5,69 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.7.0 — 2026-12-10 · The office's own copy, and one doorway per question
+
+A professional check of what this app actually carries: 12 nav entries opening 22 screens, 148
+endpoints of which 7 nothing called, 23 downloads with three pairs that built the same file, and a
+removed feature still sitting in the code. The answer was not "fewer features" - it was **one place
+per question**, and the one thing that was missing outranked everything on the list.
+
+### The office's own copy (new)
+Two things in this app exist nowhere else: the **receipt photos** under `uploads/proofs`, which are
+the evidence behind every tick an officer claimed, and the **database**. Neither is in the code
+repository, so a deploy cannot restore them, and both sit on one hosting account. Nobody had ever
+taken a copy.
+
+- **Downloads → The office's own copy** (management only). It says what is there before you pull it:
+  how many photos and what they weigh, how many tables and rows, and **when each was last taken** -
+  "never taken" until somebody does.
+- **Every receipt photo**, as a ZIP, whole or one month at a time. One folder per month, then per
+  officer, each photo named `account - agent - served/waked.jpg`, with a `manifest.csv` of every one
+  (date taken, branch, the officer's note) and a README. Photos on disk that no mark points at any
+  more ride along under *not linked to a mark*: a backup that quietly leaves something behind is not
+  a backup.
+- **The whole database**, as plain SQL anybody can restore with `mysql -u user -p db < file`. It is
+  the **MD's own** - a full copy carries every password hash and authenticator secret in the company,
+  so the OM cannot take it, it asks before it starts, and every copy is written to the audit log.
+- Both are **streamed from the server**, not built in the page: hundreds of megabytes of photographs
+  assembled in a phone's memory is a crash and no backup. The ZIP is written by hand (this host has
+  no zip extension) and stored, not compressed - photos are JPEG already - which means the length is
+  known before the first byte, so the browser shows a real progress bar and cannot be handed a
+  truncated file. The SQL dump runs inside one transaction, so every table is read from the same
+  instant.
+
+### One doorway per question
+- **Txn Acceleration, Unserved Last Month and Agent Locations** are screens inside **Agents** now,
+  not nav entries of their own. They are all lists of agents and three different places were
+  answering "who has not been served". Same screens, same rights, one door: **12 nav entries → 9**.
+- The sub-tab row **shows where it continues** and **keeps the chip you are on in sight**: six
+  screens do not fit a 375px phone, the scrollbar is hidden there, and the row is redrawn on every
+  tap - so without this the last two were a secret and tapping Locations jumped the row back to
+  Agent List.
+- **23 downloads → 18.** Four high-earner entries became two (the officer box now starts at *every
+  officer*, which is what the all-officer pair was for), three monthly-weight entries became one with
+  an arrangement to pick, and the two acceleration-tick entries became one with today/this-month.
+  Nothing was lost - every file the window used to build, it still builds.
+
+### Taken out
+- **15 endpoints nothing could reach.** `inactive_agents`, `proof_verdicts` (the reader; the ruling
+  itself is still recorded), `high_earners_get`, `place_delete`, `rank_get` - all superseded - plus
+  the nine left behind when weekly fuel was removed in v1.89.0, plus `flag_respond`, which since
+  v1.89.0 refused BDOs (*"flags are reviewed by the OM"*) and then refused managers (*"that flag is
+  not yours"*): it could not succeed for anyone. Unreachable code on a public URL is attack surface,
+  not a feature. `health` stays - it is used by hand.
+- **~350 lines of the weekly-fuel screens** that v1.89.0 unhooked but left behind: the week panel,
+  the officer's fuel strip (an empty `<div>` in the shell that nothing has filled since October),
+  the printable fuel report, and the seven PHP helpers that only they used.
+- **The BDO-answers-a-flag leftovers.** If officers should be able to answer flags again, say so and
+  it gets built properly rather than re-wired from a two-month-old orphan.
+- Tables are **untouched**: `weeks`, `weekly_targets` and `proof_verdicts` keep their history even
+  though nothing reads them now.
+
+No schema change. APP_VERSION 2.7.0, assets v127.
+
+---
+
 ## v2.6.1 — 2026-12-10 · The bank's own file is not overruled by the week's paperwork
 
 A weekly performance file "decides" the month: since v1.95 every tick it does not show is taken off.

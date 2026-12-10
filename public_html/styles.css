@@ -1363,8 +1363,22 @@ body.light :where(#view) :where(input,select,textarea):not(.panel *):not(.card *
 /* the screen tabs (Upload / Commission, Scores / Targets / Flags ...) stay on
  * one line on a phone and swipe sideways, instead of breaking onto a second */
 @media (max-width:860px){
+  /* A ROW THAT SCROLLS HAS TO LOOK LIKE ONE (v2.7). Agents carries six
+     screens now and a 375px phone shows four, with the scrollbar hidden -
+     so the last two were a secret. These four layers are the old CSS
+     scroll-shadow trick: the two solid ones scroll WITH the content and
+     cover the shadow at each end, the two soft ones stay pinned, so an
+     edge is shaded only while there is something past it. No script. */
   .row.subtabs{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none;
-    margin-left:-12px;margin-right:-12px;padding:0 12px 2px}
+    margin-left:-12px;margin-right:-12px;padding:0 12px 2px;
+    background:
+      linear-gradient(to right,var(--bg) 40%,rgba(0,0,0,0)) left center,
+      linear-gradient(to left,var(--bg) 40%,rgba(0,0,0,0)) right center,
+      radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.22),rgba(0,0,0,0)) left center,
+      radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.22),rgba(0,0,0,0)) right center;
+    background-repeat:no-repeat;
+    background-size:26px 100%,26px 100%,13px 100%,13px 100%;
+    background-attachment:local,local,scroll,scroll}
   .row.subtabs::-webkit-scrollbar{display:none}
   .row.subtabs>.role-chip{flex:0 0 auto;white-space:nowrap}
 }

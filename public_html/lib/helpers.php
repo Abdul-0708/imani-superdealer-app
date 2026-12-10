@@ -10,7 +10,7 @@ date_default_timezone_set('Africa/Dar_es_Salaam');
 /* Bumped with every release. The browser compares it against its own copy and
  * warns loudly if only SOME files were uploaded (the classic half-deploy that
  * makes buttons mysteriously stop working). */
-define('APP_VERSION', '2.6.1');
+define('APP_VERSION', '2.7.0');
 ini_set('display_errors', '0');
 
 function respond($data, $status = 200) {
@@ -1978,29 +1978,6 @@ function num($v) {
 }
 
 /*
- * Month-suffixed columns: performance files carry one column per month
- * (e.g. "Activeness_status_May" / "Activeness_status_July", "APK June" / "APK July").
- * Pick the CURRENT upload month's column when present; otherwise the right-most
- * non-empty candidate (the latest month in the file).
- */
-function pick_month_col($row, $month, $needle) {
-  $monthNames = array('','january','february','march','april','may','june','july','august','september','october','november','december');
-  $m = (int)substr((string)$month, 5, 2);
-  $wantFull = $m >= 1 && $m <= 12 ? $monthNames[$m] : '';
-  $want3 = substr($wantFull, 0, 3);
-  $candidates = array(); $preferred = '';
-  foreach ($row as $k => $v) {
-    $nk = norm_key($k);
-    if (strpos($nk, $needle) === false) continue;
-    if (trim((string)$v) === '') continue;
-    $candidates[] = $v;
-    if ($wantFull !== '' && (strpos($nk, $wantFull) !== false || strpos($nk, $want3) !== false)) $preferred = $v;
-  }
-  if ($preferred !== '') return $preferred;
-  return count($candidates) ? $candidates[count($candidates) - 1] : '';
-}
-
-/*
  * A DATE OUT OF A SPREADSHEET. Excel hands a date over as a number of days
  * since 1899-12-30 when the cell is a real date, and as whatever the typist
  * wrote when it is text. Both arrive here; both come out as Y-m-d, and
@@ -2194,24 +2171,6 @@ function pick_kpi_cols($row, $month, $needle) {
   for ($i = 0; $i < count($cols); $i++) { if ($cols[$i]['m'] === $curNum) $curIdx = $i; }
   if ($curIdx < 0) $curIdx = count($cols) - 1;
   return array('cur' => $cols[$curIdx]['v'], 'prev' => $curIdx > 0 ? $cols[$curIdx - 1]['v'] : '');
-}
-
-/* The PREVIOUS activeness column: right-most activeness-like column that is
- * NOT the current month's (e.g. Activeness_status_May when uploading July). */
-function pick_month_col_prev($row, $month, $needle) {
-  $monthNames = array('','january','february','march','april','may','june','july','august','september','october','november','december');
-  $m = (int)substr((string)$month, 5, 2);
-  $wantFull = $m >= 1 && $m <= 12 ? $monthNames[$m] : '';
-  $want3 = substr($wantFull, 0, 3);
-  $prev = '';
-  foreach ($row as $k => $v) {
-    $nk = norm_key($k);
-    if (strpos($nk, $needle) === false) continue;
-    if (trim((string)$v) === '') continue;
-    if ($wantFull !== '' && (strpos($nk, $wantFull) !== false || strpos($nk, $want3) !== false)) continue; // current month
-    $prev = $v; // keep the right-most earlier column
-  }
-  return $prev;
 }
 
 function parse_commission_row($row) {
@@ -2466,15 +2425,6 @@ function kpi_custom_key($raw) {
   if ($k === '') return '';
   return 'x_' . substr($k, 0, 28);
 }
-/* Only the KPIs actually in play this month. */
-function kpi_active($month) {
-  $cfg = kpi_config($month);
-  $out = array();
-  foreach ($cfg['kpis'] as $k => $d) if (!empty($d['on'])) $out[$k] = $d;
-  foreach ($cfg['custom'] as $k => $d) if (!empty($d['on'])) $out[$k] = $d;
-  return $out;
-}
-
 /*
  * Read ONE value out of a spreadsheet row for one KPI.
  *
@@ -2638,30 +2588,6 @@ function accel_count($month, $bdo) {
                             GROUP BY agent_id) m ON m.mid = s.id
                       WHERE s.wd_txn >= s.wd_target");
   $q->execute(array($lu ? (int)$lu['id'] : 0, $bdo));
-  $r = $q->fetch();
-  return $r ? (int)$r['c'] : 0;
-}
-/*
- * WHAT IS LEFT TO SERVE WHEN THE WEEK OPENS.
- *
- * The weekly serving target is a share of his round - but the round does not
- * start again on Monday. A man who served 100 of his 300 agents in week one
- * opens week two with 200 in front of him, and asking for 'a quarter of your
- * round' out of 300 again is asking him to serve people he has already
- * served. Worse, it makes the target harder every week: the men left are the
- * ones he could not reach the first time.
- *
- * So the denominator is the agents in his round still unserved when the week
- * opened. Served means served by anybody this month - a second visit to an
- * agent already served is not the work the target is asking for.
- */
-function week_base_remaining($month, $bdo, $weekFrom) {
-  $q = db()->prepare("SELECT COUNT(*) c FROM base b
-                      WHERE b.month = ? AND b.bdo = ?
-                        AND NOT EXISTS (SELECT 1 FROM agent_month_kpi k
-                                        WHERE k.month = b.month AND k.agent_id = b.agent_id
-                                          AND k.kpi = 'served' AND DATE(k.at) < ?)");
-  $q->execute(array($month, $bdo, $weekFrom));
   $r = $q->fetch();
   return $r ? (int)$r['c'] : 0;
 }
@@ -2882,91 +2808,6 @@ function bdo_score($actuals, $t) {
   $score = $wsum > 0 ? round($acc / $wsum) : null;
   $flag = $score === null ? 'none' : ($score < 50 ? 'red' : ($score >= 80 ? 'excellent' : 'mid'));
   return array('kpis' => $kpis, 'score' => $score, 'flag' => $flag);
-}
-
-/* ---------- the WEEK: fuel is issued weekly, so it is earned weekly ----------
- *
- * A week is whatever span of dates the OM defined (schema v22), not a
- * calendar week - the office does not always run Monday to Sunday.
- *
- * Counted off agent_month_kpi.at, which is a real timestamp, so a range can
- * be any length. Note this only reads true because the MySQL session is
- * pinned to EAT (db.php): before that, work done after 21:00 was stamped
- * with the previous day and fell into the wrong week.
- */
-function week_actuals($from, $to, $bdo) {
-  $q = db()->prepare("SELECT kpi, COUNT(*) n FROM agent_month_kpi
-                      WHERE bdo = ? AND DATE(at) BETWEEN ? AND ?
-                      GROUP BY kpi");
-  $q->execute(array($bdo, $from, $to));
-  $k = array('served' => 0, 'visit' => 0, 'apk' => 0, 'active' => 0);
-  foreach ($q->fetchAll() as $r) $k[$r['kpi']] = (int)$r['n'];
-  return $k;
-}
-
-/*
- * THE WEEK'S SCORE, AND THE FUEL IT BUYS.
- *
- * Four KPIs, each weighted by the OM, weights totalling 100:
- *
- *   serving     - PERCENTAGE OF HIS OWN ROUND served in the week. A man with
- *                 40 agents and a man with 300 cannot be asked for the same
- *                 count, but 'a quarter of your round' is the same work.
- *   unique      - the COUNT of different agents served. The percentage alone
- *                 flatters a small round; the count keeps a floor under it.
- *   visits      - a count.
- *   activeness  - a count.
- *
- * Weights are renormalised over what actually has a target and a weight, as
- * the monthly score is, so a week with only some KPIs set up still scores out
- * of 100.
- *
- * FUEL IS BANDED, NOT PROPORTIONAL. The first version paid the score straight
- * across - 64% of target bought 64% of fuel. The office runs fuel in three
- * steps, and a number that does not match what the officer is handed at the
- * pump is a number he learns to ignore:
- *
- *   70% and above  - FULL fuel
- *   40% to 69%     - HALF
- *   below 40%      - NOTHING
- *
- * toFull / toHalf are the points still missing to the next step, because the
- * useful thing to tell a man on a Wednesday is not his score but how far he
- * is from the next tank.
- */
-function fuel_band($score) {
-  if ($score === null) return array('award' => 'none', 'pct' => 0, 'label' => 'NO SCORE YET');
-  $s = (float)$score;
-  if ($s >= 70) return array('award' => 'full', 'pct' => 100, 'label' => 'FULL FUEL');
-  if ($s >= 40) return array('award' => 'half', 'pct' => 50, 'label' => 'HALF FUEL');
-  return array('award' => 'none', 'pct' => 0, 'label' => 'NO FUEL');
-}
-function week_score($actuals, $t, $baseCount) {
-  $kpis = array(); $wsum = 0; $acc = 0;
-  $served = (float)$actuals['served'];
-  $servedPct = $baseCount > 0 ? ($served / $baseCount * 100) : null;
-  /* a week saved before v29 has no unique_* columns in the row yet */
-  $tv = function ($k) use ($t) { return isset($t[$k]) ? $t[$k] : 0; };
-  $spec = array(
-    'serving'    => array($servedPct,                (float)$tv('serving_target'),    (int)$tv('serving_w'),    'pct'),
-    'unique'     => array($served,                   (float)$tv('unique_target'),     (int)$tv('unique_w'),     'count'),
-    'visits'     => array((float)$actuals['visit'],  (float)$tv('visits_target'),     (int)$tv('visits_w'),     'count'),
-    'activeness' => array((float)$actuals['active'], (float)$tv('activeness_target'), (int)$tv('activeness_w'), 'count'),
-  );
-  foreach ($spec as $key => $d) {
-    list($actual, $target, $w, $kind) = $d;
-    $pct = ($target > 0 && $actual !== null) ? min(100, max(0, round($actual / $target * 100))) : null;
-    $kpis[$key] = array('actual' => $actual === null ? null : round($actual, 1),
-                        'target' => $target, 'weight' => $w, 'pct' => $pct, 'kind' => $kind);
-    if ($w > 0 && $target > 0 && $pct !== null) { $acc += $pct * $w; $wsum += $w; }
-  }
-  $score = $wsum > 0 ? (int)round($acc / $wsum) : null;
-  $band = fuel_band($score);
-  return array('kpis' => $kpis, 'score' => $score,
-               'fuelPct' => $band['pct'], 'award' => $band['award'], 'awardLabel' => $band['label'],
-               'toFull' => $score === null ? 70 : max(0, 70 - $score),
-               'toHalf' => $score === null ? 40 : max(0, 40 - $score),
-               'baseCount' => (int)$baseCount, 'servedPct' => $servedPct === null ? null : round($servedPct, 1));
 }
 
 /* ---------- commission math (30% fixed / 70% variable; release table) ---------- */
@@ -3358,4 +3199,177 @@ function inactive_sheet_build($u, $month) {
   return array('month' => $month, 'monthName' => date('F Y', strtotime($month . '-01')), 'generated' => date('j M Y, H:i'),
                'prevLabel' => strtoupper($prevMonth) . ' STATUS', 'asOf' => $asOf, 'cut' => $cut,
                'rows' => $rows, 'tally' => $tally);
+}
+
+/*
+ * ================= THE OFFICE'S OWN COPY (v2.7) =================
+ *
+ * Two things in this app exist nowhere else. The receipt photos under
+ * uploads/proofs are the evidence behind every tick an officer claimed, and
+ * the database is everything else - agents, marks, uploads, scores, months,
+ * users. Neither is in the code repository, so a deploy cannot bring them
+ * back, and both sit on one hosting account. A backup nobody has ever taken
+ * is not a backup, so the office can take its own, from the Downloads window,
+ * whenever it likes.
+ *
+ * Both files are built by hand: this host has neither mysqldump nor the zip
+ * extension, and waiting for them would have meant no backup at all.
+ */
+
+/* ---------- a store-only ZIP, written straight to the browser ----------
+ * Receipt photos are JPEG already - squeezing them again buys nothing and
+ * costs the whole file in memory, so every entry is stored as it lies. That
+ * also means every size is known before a byte is sent, which is how the
+ * browser can show a real progress bar and know it got the whole file. */
+function zip_dos_time($ts) {
+  $t = getdate($ts > 315532800 ? $ts : 315532800);   /* zip cannot say "before 1980" */
+  return array(
+    (($t['hours'] << 11) | ($t['minutes'] << 5) | (int)($t['seconds'] / 2)) & 0xFFFF,
+    ((($t['year'] - 1980) << 9) | ($t['mon'] << 5) | $t['mday']) & 0xFFFF
+  );
+}
+function zip_entry_text($name, $text) {
+  return array('name' => $name, 'text' => (string)$text, 'path' => '',
+               'size' => strlen((string)$text),
+               'crc' => strrev(hash('crc32b', (string)$text, true)), 'ts' => time());
+}
+function zip_entry_file($name, $path) {
+  return array('name' => $name, 'text' => null, 'path' => $path,
+               'size' => (int)filesize($path),
+               'crc' => strrev(hash_file('crc32b', $path, true)), 'ts' => (int)filemtime($path));
+}
+/* exactly how long the finished archive will be */
+function zip_total_bytes($entries) {
+  $n = 22;                                    /* end-of-directory record */
+  foreach ($entries as $e) $n += 30 + 46 + 2 * strlen($e['name']) + $e['size'];
+  return $n;
+}
+function zip_stream($entries) {
+  $cd = ''; $at = 0;
+  foreach ($entries as $e) {
+    $td = zip_dos_time($e['ts']);
+    $nm = $e['name'];
+    echo "PK\x03\x04" . pack('v', 20) . pack('v', 0x0800) . pack('v', 0)
+       . pack('v', $td[0]) . pack('v', $td[1]) . $e['crc']
+       . pack('V', $e['size']) . pack('V', $e['size'])
+       . pack('v', strlen($nm)) . pack('v', 0) . $nm;
+    if ($e['path'] !== '') { readfile($e['path']); } else { echo $e['text']; }
+    flush();
+    $cd .= "PK\x01\x02" . pack('v', 20) . pack('v', 20) . pack('v', 0x0800) . pack('v', 0)
+         . pack('v', $td[0]) . pack('v', $td[1]) . $e['crc']
+         . pack('V', $e['size']) . pack('V', $e['size'])
+         . pack('v', strlen($nm)) . pack('v', 0) . pack('v', 0)
+         . pack('v', 0) . pack('v', 0) . pack('V', 0) . pack('V', $at) . $nm;
+    $at += 30 + strlen($nm) + $e['size'];
+  }
+  echo $cd . "PK\x05\x06" . pack('v', 0) . pack('v', 0)
+     . pack('v', count($entries)) . pack('v', count($entries))
+     . pack('V', strlen($cd)) . pack('V', $at) . pack('v', 0);
+  flush();
+}
+/* a name a Windows machine will accept, in a folder tree anybody can read */
+function zip_safe_part($s) {
+  $s = preg_replace('/[\\\\\/:*?"<>|\x00-\x1F]/', ' ', (string)$s);
+  $s = trim(preg_replace('/\s+/', ' ', $s));
+  if ($s === '') $s = '-';
+  return mb_substr($s, 0, 60);
+}
+
+/* ---------- the database, as SQL anybody can restore ----------
+ * One transaction for the whole dump, so every table is read from the same
+ * instant: a copy stitched together from four different moments is not a copy
+ * of anything that ever existed. */
+function sql_dump_stream() {
+  $pdo = db();
+  $tables = array();
+  foreach ($pdo->query('SHOW FULL TABLES WHERE Table_type = "BASE TABLE"')->fetchAll(PDO::FETCH_NUM) as $r) {
+    $tables[] = $r[0];
+  }
+  sort($tables);
+  echo "-- IMANI SUPERDEALER - the whole database, one file\n";
+  echo '-- taken ' . date('Y-m-d H:i:s') . ', app version ' . APP_VERSION . ', ' . count($tables) . " tables\n";
+  echo "--\n-- To put it back:   mysql -u USER -p DATABASE < this file\n";
+  echo "-- Everything is dropped and rebuilt, so restore into an EMPTY database\n";
+  echo "-- unless you mean to overwrite what is there.\n--\n";
+  echo "SET NAMES utf8mb4;\n";
+  echo "SET FOREIGN_KEY_CHECKS = 0;\n";
+  echo "SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';\n\n";
+  flush();
+  try { $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ'); } catch (Exception $e) {}
+  $inTx = false;
+  try { $pdo->exec('START TRANSACTION'); $inTx = true; } catch (Exception $e) {}
+  foreach ($tables as $t) {
+    $ct = $pdo->query('SHOW CREATE TABLE `' . str_replace('`', '', $t) . '`')->fetch(PDO::FETCH_NUM);
+    echo "--\n-- " . $t . "\n--\n";
+    echo 'DROP TABLE IF EXISTS `' . $t . "`;\n" . $ct[1] . ";\n";
+    flush();
+    $off = 0;
+    while (true) {
+      $rows = $pdo->query('SELECT * FROM `' . str_replace('`', '', $t) . '` LIMIT 400 OFFSET ' . $off)
+                  ->fetchAll(PDO::FETCH_ASSOC);
+      $n = count($rows);
+      if (!$n) break;
+      $cols = array_keys($rows[0]);
+      $vals = array();
+      foreach ($rows as $r) {
+        $one = array();
+        foreach ($cols as $c) $one[] = $r[$c] === null ? 'NULL' : $pdo->quote((string)$r[$c]);
+        $vals[] = '(' . implode(',', $one) . ')';
+      }
+      echo 'INSERT INTO `' . $t . '` (`' . implode('`,`', $cols) . "`) VALUES\n"
+         . implode(",\n", $vals) . ";\n";
+      flush();
+      if ($n < 400) break;
+      $off += 400;
+    }
+    echo "\n";
+  }
+  if ($inTx) { try { $pdo->exec('COMMIT'); } catch (Exception $e) {} }
+  echo "SET FOREIGN_KEY_CHECKS = 1;\n";
+  echo "-- end of copy\n";
+  flush();
+}
+
+/* Every receipt photo this app holds, with the mark it belongs to. Returns
+ * rows in the order they should appear in the archive. */
+function proof_rows($month) {
+  $sql = 'SELECT k.month, k.bdo, k.kpi, k.proof, k.proof_note, k.at,
+                 a.acc, a.name AS agent_name, a.branch
+          FROM agent_month_kpi k LEFT JOIN agents a ON a.id = k.agent_id
+          WHERE k.proof <> ""';
+  $vals = array();
+  if ($month !== '') { $sql .= ' AND k.month = ?'; $vals[] = $month; }
+  $sql .= ' ORDER BY k.month, k.bdo, a.name';
+  $q = db()->prepare($sql);
+  $q->execute($vals);
+  return $q->fetchAll();
+}
+/* what is actually on disk, and what it weighs */
+function proofs_on_disk() {
+  $dir = dirname(__DIR__) . '/uploads/proofs';
+  $out = array('dir' => $dir, 'files' => 0, 'bytes' => 0, 'names' => array());
+  if (!is_dir($dir)) return $out;
+  $dh = @opendir($dir);
+  if (!$dh) return $out;
+  while (($f = readdir($dh)) !== false) {
+    if ($f === '.' || $f === '..') continue;
+    $p = $dir . '/' . $f;
+    if (!is_file($p)) continue;
+    $out['files']++;
+    $out['bytes'] += (int)filesize($p);
+    $out['names'][$f] = true;
+  }
+  closedir($dh);
+  return $out;
+}
+/* one line of a spreadsheet-safe CSV: quotes doubled, a leading = or + made
+ * harmless so Excel never treats an agent's note as a formula */
+function csv_line($cells) {
+  $out = array();
+  foreach ($cells as $c) {
+    $s = (string)$c;
+    if ($s !== '' && strpos('=+-@', $s[0]) !== false) $s = "'" . $s;
+    $out[] = '"' . str_replace('"', '""', $s) . '"';
+  }
+  return implode(',', $out);
 }
