@@ -70,3 +70,57 @@ jobs:
           # and only now does the app answer normally
           curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=months" | grep '"open"'
           echo "API smoke OK"
+
+          # ---------- THE OFFICE'S OWN COPY (v2.7) ----------
+          # A BACKUP NOBODY HAS RESTORED IS NOT A BACKUP, so this does not
+          # check that a file downloads - it puts the database copy back into
+          # an empty database and counts what arrived, and it opens the photo
+          # archive with a tool that did not write it.
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=backup_state" > /tmp/bs.json
+          grep -q '"mayTakeDb":true' /tmp/bs.json
+          grep -q '"tableCount":' /tmp/bs.json
+
+          # the database, there and back again
+          curl -sf -b /tmp/cj -o /tmp/dump.sql "http://127.0.0.1:8080/api.php?action=backup_db"
+          head -1 /tmp/dump.sql | grep -q "IMANI SUPERDEALER"
+          grep -q 'CREATE TABLE `agents`' /tmp/dump.sql
+          MY="mysql -h 127.0.0.1 -uroot -proot"
+          $MY -e "CREATE DATABASE restored"
+          $MY restored < /tmp/dump.sql
+          SRC=$($MY -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='imani'")
+          DST=$($MY -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='restored'")
+          test "$SRC" = "$DST"
+          test "$SRC" -gt 30
+          U1=$($MY -N -e "SELECT COUNT(*) FROM imani.users")
+          U2=$($MY -N -e "SELECT COUNT(*) FROM restored.users")
+          test "$U1" = "$U2"
+          test "$U1" -gt 0
+          echo "database copy restored: $SRC tables, $U1 users"
+
+          # a planted receipt photo, then the archive that must carry it
+          mkdir -p public_html/uploads/proofs
+          printf '\377\330\377\340 ci receipt photo' > public_html/uploads/proofs/ci0000000000000000000000000000beef.jpg
+          $MY imani -e "INSERT INTO agents (acc,name,branch) VALUES ('CI-0001','CI TEST AGENT','HYDOM');"
+          $MY imani -e "INSERT INTO agent_month_kpi (month,agent_id,kpi,bdo,proof) \
+            SELECT DATE_FORMAT(CURDATE(),'%Y-%m'), id, 'active', 'ci_bdo', \
+                   'ci0000000000000000000000000000beef.jpg' FROM agents WHERE acc='CI-0001';"
+          curl -sf -b /tmp/cj -D /tmp/zh.txt -o /tmp/proofs.zip "http://127.0.0.1:8080/api.php?action=backup_proofs"
+          unzip -t /tmp/proofs.zip
+          unzip -l /tmp/proofs.zip | grep -q "README.txt"
+          unzip -p /tmp/proofs.zip manifest.csv | grep -q "CI TEST AGENT"
+          unzip -p /tmp/proofs.zip | grep -q "ci receipt photo"
+          # the length promised in the header is the length that arrived
+          LEN=$(tr -d '\r' < /tmp/zh.txt | awk -F': ' 'tolower($1)=="content-length"{print $2}')
+          test "$LEN" = "$(stat -c%s /tmp/proofs.zip)"
+          echo "receipt archive opens, manifest and photo inside, length exact ($LEN bytes)"
+
+          # and the OM may NOT take the database - it carries every password
+          curl -sf -b /tmp/cj -H "Content-Type: application/json" -H "X-Requested-With: imani" \
+            -d '{"username":"ci_om","name":"CI OM","role":"om","password":"CiSmoke#2026"}' \
+            "http://127.0.0.1:8080/api.php?action=admin_user_add" | grep -q '"ok":true'
+          curl -sf -c /tmp/cj2 -H "Content-Type: application/json" -H "X-Requested-With: imani" \
+            -d '{"username":"ci_om","password":"CiSmoke#2026"}' \
+            "http://127.0.0.1:8080/api.php?action=login" | grep -q '"om"'
+          curl -s -b /tmp/cj2 "http://127.0.0.1:8080/api.php?action=backup_state" | grep -q '"mayTakeDb":false'
+          curl -s -b /tmp/cj2 "http://127.0.0.1:8080/api.php?action=backup_db" | grep -q "MD's own"
+          echo "backup checks OK"
