@@ -5,6 +5,44 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.9.0 — 2026-12-11 · Each till's contribution for the day, and only the tills you want
+
+The till picture could only be drawn one way: every till, month to date. The bank's daily file
+carries each till's own figures for its newest day too, and nothing in the app ever showed them.
+
+- **Yesterday only.** The Till performance panel now has two chips - *The month so far* and
+  *Yesterday only*. The day picture is headed **TILL CONTRIBUTION** and dated with the bank file's
+  own day, and its columns are that day's: agents served, float moved, txns, and **each till's
+  share of the day**.
+- **Pick which tills go on it.** Every till in the month is listed with who holds it and what it
+  moved, ticked on by default. Untick the ones that do not belong on this picture. *All* and
+  *None* are there for a long list, and the count says how many are on.
+- **A share means the same thing whichever tills are ticked.** It is always of the WHOLE day,
+  every till included - measured against only the ticked ones, leaving tills off would quietly
+  inflate everybody's percentage, and these pictures go to meetings. The total line then reads
+  the chosen tills' share of the day (72%, not a fake 100%).
+- **A picture of some of the tills says so on its face**: the total line reads *"2 of 3 tills"*,
+  so it can never be read as the whole office.
+- **Red means idle for the day being drawn.** A till busy all month that did nothing yesterday is
+  red on the day picture and black on the month one. The count is worked out from the rows being
+  drawn, so the total line can never contradict the colours above it.
+- Tills are held by the ones switched **off**, so a till that first appears in tomorrow's file is
+  on the picture rather than silently missing from it.
+- PDF comes with it, as it always did for this panel. The file is named for its day:
+  *Till contribution - 9 Dec 2026.png*.
+- Ticking a till no longer redraws the list, which used to throw the keyboard's focus to the top
+  of the page on every tick.
+
+**No server change.** The bank's daily file already carried every figure this needed; nothing was
+asked of it that it was not already answering. The month picture is unchanged.
+
+Tested by the picture harness, which draws both versions against a stub canvas and checks the
+arithmetic - 48 assertions, including that a share does not move when a till is left off.
+
+No schema change. APP_VERSION 2.9.0, assets v129.
+
+---
+
 ## v2.8.0 — 2026-12-11 · The bank's daily file counts on the office result too
 
 v2.6.1 stopped a weekly performance file from DELETING the serves CRDB's daily file had

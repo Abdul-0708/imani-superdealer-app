@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.8.0';
+  var APP_VERSION = '2.9.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -264,6 +264,20 @@
     'woken': 'walioamshwa',
     'lost': 'waliopotea',
     'agents at their withdraw target': 'mawakala waliofikia lengo lao la kutoa fedha',
+    /* the till picture: one day or the month, and which tills are on it */
+    'The month so far': 'Mwezi hadi sasa',
+    'Yesterday only': 'Jana pekee',
+    'Which tills go on the picture': 'Till zipi ziwe kwenye picha',
+    'tills on the picture': 'till ziko kwenye picha',
+    'nothing that day': 'hakuna siku hiyo',
+    'quiet this month': 'kimya mwezi huu',
+    'NOBODY': 'HAKUNA',
+    'None': 'Hakuna',
+    'Tick at least one till for the picture': 'Chagua angalau till moja kwa ajili ya picha',
+    'Still loading the bank\'s tills - try again in a moment': 'Bado napakia till za benki - jaribu tena baada ya muda mfupi',
+    'No day of the bank\'s file in this month yet': 'Hakuna siku ya faili la benki katika mwezi huu bado',
+    'What each till put in on the bank\'s newest day: who holds it, where it sits, what it moved that day and its share of the day - and the ones that did nothing, in red.':
+      'Kila till ilichangia nini katika siku mpya zaidi ya benki: nani anaishikilia, ipo wapi, ilihamisha kiasi gani siku hiyo na sehemu yake ya siku - na zile ambazo hazikufanya kitu, kwa rangi nyekundu.',
     'THE OFFICE RESULT - FROM THE PERFORMANCE FILES': 'MATOKEO YA OFISI - KUTOKA MAFAILI YA UTENDAJI',
     'of them from the bank\'s own file': 'wametoka katika faili la benki yenyewe',
     'agents the bank served are not in the agent list': 'mawakala waliohudumiwa na benki hawapo katika orodha ya mawakala',
@@ -3027,7 +3041,7 @@
       : (dlMonthBar() + (tab === 'lists'
           ? dlRowsHtml('lists') + (isManager() ? rangeReportPanel() : '')
           : (isManager() ? reportPanelHtml() : '') + dlRowsHtml('team')));
-    if (tab === 'pics') dlCardLoad();
+    if (tab === 'pics') { dlCardLoad(); if (dlTillOk()) dlTillLoad(); }
     else if (tab === 'safe') dlSafeLoad();
     else dlFill();
   }
@@ -3292,10 +3306,24 @@
       '<button class="ghost" data-action="dlPic" data-v="view">' + svg('eye') + ' ' + t('Show it here first') + '</button>' +
       '</div><div id="dlPrev"></div></div>' : '') +
       (dlTillOk() ? '<div class="panel"><h2>' + svg('dollar') + t('Till performance') + '</h2>' +
-      '<p class="note">' + t('Every till in the bank\'s file: who holds it, where it sits, what it has served this month - and the ones that have gone quiet, in red.') + '</p>' +
-      (mgr ? '' : '<div class="toolbar"><div class="field"><label>' + t('Month') + '</label>' +
-        '<input id="dlMonth" type="month" value="' + esc(dlMonth()) + '" data-change="dlMonth"></div></div>') +
-      '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+      '<p class="note">' + t(tillDay()
+        ? 'What each till put in on the bank\'s newest day: who holds it, where it sits, what it moved that day and its share of the day - and the ones that did nothing, in red.'
+        : 'Every till in the bank\'s file: who holds it, where it sits, what it has served this month - and the ones that have gone quiet, in red.') + '</p>' +
+      '<div class="toolbar">' +
+      (mgr ? '' : '<div class="field"><label>' + t('Month') + '</label>' +
+        '<input id="dlMonth" type="month" value="' + esc(dlMonth()) + '" data-change="dlMonth"></div>') +
+      /* THE SAME TILLS, ONE DAY OR THE WHOLE MONTH. The bank's file carries
+       * both figures for every till, so this is a choice of column set and not
+       * another report - one panel still answers "how are the tills doing". */
+      '<div class="row" style="gap:6px;flex-wrap:wrap">' +
+      '<button class="role-chip' + (tillDay() ? '' : ' active') + '" data-action="dlTillWhen" data-v="month">' +
+      t('The month so far') + '</button>' +
+      '<button class="role-chip' + (tillDay() ? ' active' : '') + '" data-action="dlTillWhen" data-v="day">' +
+      t('Yesterday only') + '</button>' +
+      '</div></div>' +
+      '<div class="sec"><h3>' + t('Which tills go on the picture') + '</h3>' +
+      '<div id="dlTillPick"><div class="note">' + t('Loading') + '...</div></div></div>' +
+      '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:14px">' +
       '<button class="btn" data-action="dlTill" data-v="png">' + svg('download') + ' PNG</button>' +
       '<button class="ghost" data-action="dlTill" data-v="pdf">' + svg('download') + ' PDF</button>' +
       '<div class="spacer"></div>' +
@@ -3335,14 +3363,97 @@
     if (kind === 'view') return;
     if (kind === 'pdf') canvasPdf(cv, base); else canvasPng(cv, base);
   }
+  /*
+   * ===================== WHICH TILLS, AND WHICH DAY (v2.9) =====================
+   *
+   * The office does not always want all of them. A picture of forty tills is
+   * read by nobody; a picture of the four in one region is taken to a meeting.
+   * So the tills are ticked BEFORE the picture is drawn, and the total line is
+   * worked out over the ones ticked - a picture whose total did not match its
+   * own rows would be worse than no picture at all.
+   *
+   * Tills are held by the ones switched OFF rather than the ones on, so a till
+   * that first appears in tomorrow's file is on the picture by default instead
+   * of silently missing from it.
+   */
+  function tillDay() { return state._dlTillWhen === 'day'; }
+  function dlTillLoad() {
+    var box = elById('dlTillPick');
+    if (!box) return;
+    api('till_report', { qs: '&month=' + encodeURIComponent(dlMonth()), silent: true }).then(function (d) {
+      state._dlTills = d;
+      dlTillPickPaint();
+    }, function (e) { state._dlTills = null; var b = elById('dlTillPick'); if (b) b.innerHTML = errBox(e); });
+  }
+  function dlTillPickPaint() {
+    var b = elById('dlTillPick');
+    if (b) b.innerHTML = dlTillPickHtml();
+  }
+  function tillCountText() {
+    var rows = ((state._dlTills || {}).tills) || [];
+    var off = state._dlTillOff || {};
+    var on = rows.filter(function (o) { return !off[o.pos]; }).length;
+    return fmt(on) + ' ' + t('of') + ' ' + fmt(rows.length) + ' ' + t('tills on the picture');
+  }
+  function dlTillPickHtml() {
+    var d = state._dlTills;
+    if (!d) return '<div class="note">' + t('Loading') + '...</div>';
+    var rows = d.tills || [];
+    if (!rows.length) return '<p class="note">' + t('No till in the bank file for this month yet') + '</p>';
+    var off = state._dlTillOff || {};
+    return '<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">' +
+      '<button class="ghost mini" data-action="dlTillAll" data-v="1">' + t('All') + '</button>' +
+      '<button class="ghost mini" data-action="dlTillAll" data-v="0">' + t('None') + '</button>' +
+      '<span class="note" id="dlTillCount" aria-live="polite">' + tillCountText() + '</span>' +
+      '</div>' +
+      '<div class="dl-pick">' + rows.map(function (o) {
+        var isOn = !off[o.pos];
+        /* the figure for the day being pictured, so the choice is made with
+         * the number in front of him rather than from the till code alone */
+        var fig = tillDay()
+          ? (o.yVol ? fmt(o.yValue) + ' TZS' : t('nothing that day'))
+          : (o.mVol ? fmt(o.mValue) + ' TZS' : t('quiet this month'));
+        var who = o.bdoName || o.bdo || t('NOBODY');
+        return '<label class="dl-item' + (isOn ? ' on' : '') + '">' +
+          '<input type="checkbox" class="dlTillCol" value="' + esc(o.pos) + '"' + (isOn ? ' checked' : '') +
+            ' aria-label="' + esc(t('Put it on the picture') + ': ' + o.pos) + '">' +
+          '<span class="dl-name">' + esc(o.pos + (o.label ? ' - ' + o.label : '')) +
+          '<i class="note" style="display:block;font-style:normal;font-weight:600">' + esc(who + ' \u00b7 ' + fig) + '</i></span>' +
+          '</label>';
+      }).join('') + '</div>';
+  }
+  /* the chosen tills, and a total line that is theirs and not the office's */
+  function tillPicked(d) {
+    var off = state._dlTillOff || {};
+    var rows = (d.tills || []).filter(function (o) { return !off[o.pos]; });
+    var tot = { mValue: 0, mVol: 0, agents: 0, outValue: 0, inValue: 0, yValue: 0, yVol: 0, yAgents: 0 };
+    rows.forEach(function (o) {
+      Object.keys(tot).forEach(function (k) { tot[k] += Number(o[k]) || 0; });
+    });
+    /* the idle count is the picture's own business - see tillPng */
+    return { month: d.month, monthName: d.monthName, last: d.last, lastText: d.lastText,
+             generated: d.generated, tills: rows, totals: tot,
+             allTills: (d.tills || []).length,
+             /* THE DAY'S WHOLE TOTAL, not the ticked tills' - a share has to
+              * mean the same thing whichever tills are on the picture. Measured
+              * against the subset, leaving tills off would quietly inflate
+              * everybody's percentage, and the picture goes to a meeting. */
+             fullDay: Number((d.totals || {}).yValue) || 0 };
+  }
   function dlTill(kind) {
-    api('till_report', { qs: '&month=' + encodeURIComponent(dlMonth()) }).then(function (d) {
-      if (!(d.tills || []).length) { toast(t('No till in the bank file for this month yet'), 'warn'); return; }
-      var cv = tillPng(d), base = 'Till performance - ' + d.monthName;
-      dlShow('dlTillPrev', cv, t('Till performance'));
-      if (kind === 'view') return;
-      if (kind === 'pdf') canvasPdf(cv, base); else canvasPng(cv, base);
-    }).catch(function (e) { toast(e.message, 'err'); });
+    var d = state._dlTills;
+    if (!d) { toast(t('Still loading the bank\'s tills - try again in a moment'), 'warn'); return; }
+    if (!(d.tills || []).length) { toast(t('No till in the bank file for this month yet'), 'warn'); return; }
+    var pick = tillPicked(d);
+    if (!pick.tills.length) { toast(t('Tick at least one till for the picture'), 'warn'); return; }
+    if (tillDay() && !pick.lastText) { toast(t('No day of the bank\'s file in this month yet'), 'warn'); return; }
+    var cv = tillPng(pick, { day: tillDay() });
+    var base = tillDay()
+      ? 'Till contribution - ' + (pick.lastText || pick.monthName)
+      : 'Till performance - ' + pick.monthName;
+    dlShow('dlTillPrev', cv, t('Till performance'));
+    if (kind === 'view') return;
+    if (kind === 'pdf') canvasPdf(cv, base); else canvasPng(cv, base);
   }
   function viewCrdb(v) {
     var mgr = isManager();
@@ -6954,7 +7065,16 @@
    * zeros and the last day it moved, tinted red. Ordered by what it served
    * this month, biggest first.
    */
-  function tillPng(d) {
+  /*
+   * THE TILL PICTURE, EITHER WAY (v2.9).
+   *
+   * opt.day draws the bank's NEWEST DAY instead of the month to date: what
+   * each till actually put in that day, and its share of the day's total. The
+   * month picture is unchanged. Rows and the total line both come from what
+   * was ticked, so the total always adds up to the rows above it.
+   */
+  function tillPng(d, opt) {
+    var day = !!(opt && opt.day);
     var M = 60, HEAD = 250, TH = 120, RH = 120, FOOT = 120;
     var rows = d.tills || [];
     var H = HEAD + TH + RH * (rows.length + 1) + FOOT;
@@ -6962,17 +7082,28 @@
       { k: 'pos', label: ['TILL (POS)'], w: 330 },
       { k: 'bdo', label: ['HELD BY'], w: 380 },
       { k: 'loc', label: ['WHERE IT SITS'], w: 420 },
-      { k: 'agents', label: ['AGENTS', 'SERVED'], w: 190 },
+      { k: 'agents', label: ['AGENTS', 'SERVED'], w: 190 }
+    ].concat(day ? [
+      { k: 'yValue', label: ['FLOAT THAT DAY', '(TZS)'], w: 380 },
+      { k: 'yVol', label: ['TXNS'], w: 180 },
+      { k: 'share', label: ['SHARE OF', 'THE DAY'], w: 260 }
+    ] : [
       { k: 'mValue', label: ['FLOAT THIS MONTH', '(TZS)'], w: 360 },
       { k: 'mVol', label: ['TXNS'], w: 180 },
       { k: 'yValue', label: ['NEWEST DAY', '(TZS)'], w: 320 },
       { k: 'days', label: ['DAYS', 'WORKED'], w: 190 }
-    ];
+    ]);
     var W = picCols(cols, M);
     var k = picKit(W, H), g = k.g, text = k.text, font = k.font;
     var byKey = {}; cols.forEach(function (c) { byKey[c.k] = c; });
+    /* HOW MANY DID NOTHING, counted here from the rows actually being drawn
+     * and in the mode they are drawn in. Handed the number by a caller, the
+     * total line could say "1 quiet" over a picture with three red rows. */
+    var idle = rows.filter(function (o) { return day ? !o.yVol : !o.mVol; }).length;
 
-    picHead(k, W, M, HEAD, 'TILL PERFORMANCE', d.monthName,
+    picHead(k, W, M, HEAD,
+            day ? 'TILL CONTRIBUTION' : 'TILL PERFORMANCE',
+            day ? (d.lastText || d.monthName) : d.monthName,
             (d.lastText ? 'Bank file of ' + d.lastText + ' \u00b7 ' : '') + 'printed ' + d.generated);
 
     var y = HEAD;
@@ -6987,23 +7118,32 @@
     });
     y += TH;
 
-    /* one size for both money columns, the largest that fits the widest figure */
+    /* one size for the money column(s), the largest that fits the widest figure */
+    var moneyKeys = day ? ['yValue'] : ['mValue', 'yValue'];
     var moneyPx = 52;
     (function () {
-      var widest = Math.min(byKey['mValue'].w, byKey['yValue'].w) - 20;
+      var widest = Math.min.apply(null, moneyKeys.map(function (mk) { return byKey[mk].w; })) - 20;
       var vals = rows.concat([d.totals]);
       font(moneyPx, 800);
       while (moneyPx > 26 && vals.some(function (o) {
-        return g.measureText(fmt(o.mValue)).width > widest || g.measureText(fmt(o.yValue)).width > widest;
+        return moneyKeys.some(function (mk) { return g.measureText(fmt(o[mk])).width > widest; });
       })) { moneyPx -= 2; font(moneyPx, 800); }
     })();
+    /* each till's share of the day, to one decimal while it is small - a till
+     * that moved 0.4% of the day reads as 0% otherwise, and looks idle */
+    function share(v) {
+      var tot = d.fullDay != null ? Number(d.fullDay) : (Number(d.totals.yValue) || 0);
+      if (!tot) return '-';
+      var p = (Number(v) || 0) / tot * 100;
+      return (p > 0 && p < 10 ? p.toFixed(1) : String(Math.round(p))) + '%';
+    }
     function cellNum(c, yy, big, small, fill, ink, px) {
       if (fill) { g.fillStyle = fill; g.fillRect(c.x + 6, yy + 8, c.w - 12, RH - 16); }
       text(big, c.x + c.w / 2, yy + RH / 2 - (small ? 14 : 0), c.w - 20, px || 50, ink || '#111111', 'center', 800);
       if (small) text(small, c.x + c.w / 2, yy + RH / 2 + 34, c.w - 20, 26, ink || '#555555', 'center', 600);
     }
     rows.forEach(function (o, ix) {
-      var quiet = !o.mVol;
+      var quiet = day ? !o.yVol : !o.mVol;
       g.fillStyle = quiet ? '#fdecea' : (ix % 2 ? '#f6f8fb' : '#ffffff');
       g.fillRect(0, y, W, RH);
       text(String(o.pos), byKey['pos'].x + 16, y + RH / 2 - (o.label ? 14 : 0), byKey['pos'].w - 24, 46, '#14213d', 'left', 800, 26);
@@ -7011,28 +7151,50 @@
       text(o.bdoName || o.bdo || 'NOBODY', byKey['bdo'].x + 16, y + RH / 2, byKey['bdo'].w - 24, 40,
            (o.bdoName || o.bdo) ? '#14213d' : '#a3271b', 'left', 700, 24);
       text(o.location || '-', byKey['loc'].x + 16, y + RH / 2, byKey['loc'].w - 24, 34, '#444444', 'left', 600, 20);
-      cellNum(byKey['agents'], y, fmt(o.agents), '', null, quiet ? '#a3271b' : null);
-      cellNum(byKey['mValue'], y, fmt(o.mValue), '', null, quiet ? '#a3271b' : null, moneyPx);
-      cellNum(byKey['mVol'], y, fmt(o.mVol), '', null, quiet ? '#a3271b' : null);
-      cellNum(byKey['yValue'], y, fmt(o.yValue), o.yAgents ? fmt(o.yAgents) + ' agents' : '', null, null, moneyPx);
-      cellNum(byKey['days'], y, fmt(o.activeDays),
-          quiet ? (o.lastDay ? 'last ' + picDay(o.lastDay) : 'never') : '', null, quiet ? '#a3271b' : null);
+      cellNum(byKey['agents'], y, fmt(day ? o.yAgents : o.agents), '', null, quiet ? '#a3271b' : null);
+      if (day) {
+        cellNum(byKey['yValue'], y, fmt(o.yValue), '', null, quiet ? '#a3271b' : null, moneyPx);
+        cellNum(byKey['yVol'], y, fmt(o.yVol), '', null, quiet ? '#a3271b' : null);
+        cellNum(byKey['share'], y, share(o.yValue), '', null, quiet ? '#a3271b' : null);
+      } else {
+        cellNum(byKey['mValue'], y, fmt(o.mValue), '', null, quiet ? '#a3271b' : null, moneyPx);
+        cellNum(byKey['mVol'], y, fmt(o.mVol), '', null, quiet ? '#a3271b' : null);
+        cellNum(byKey['yValue'], y, fmt(o.yValue), o.yAgents ? fmt(o.yAgents) + ' agents' : '', null, null, moneyPx);
+        cellNum(byKey['days'], y, fmt(o.activeDays),
+            quiet ? (o.lastDay ? 'last ' + picDay(o.lastDay) : 'never') : '', null, quiet ? '#a3271b' : null);
+      }
       g.fillStyle = '#d5dbe6'; g.fillRect(M, y + RH - 2, W - 2 * M, 2);
       y += RH;
     });
     g.fillStyle = '#14213d'; g.fillRect(0, y, W, RH);
     text('TOTAL', byKey['pos'].x + 16, y + RH / 2 - 14, byKey['pos'].w - 24, 46, '#ffffff', 'left', 800);
-    text(rows.length + ' tills' + (d.quiet ? ', ' + d.quiet + ' quiet' : ''), byKey['pos'].x + 16, y + RH / 2 + 34,
-         byKey['pos'].w - 24, 26, '#c9d3e6', 'left', 600);
-    cellNum(byKey['agents'], y, fmt(d.totals.agents), '', null, '#ffffff');
-    cellNum(byKey['mValue'], y, fmt(d.totals.mValue), '', null, '#ffffff', moneyPx);
-    cellNum(byKey['mVol'], y, fmt(d.totals.mVol), '', null, '#ffffff');
-    cellNum(byKey['yValue'], y, fmt(d.totals.yValue), d.totals.yAgents ? fmt(d.totals.yAgents) + ' agents' : '', null, '#ffffff', moneyPx);
-    cellNum(byKey['days'], y, '', '', null, '#ffffff');
+    /* A PICTURE OF SOME OF THE TILLS MUST SAY SO. Read as the whole office it
+     * would be a lie, so the count names both numbers whenever any was left off. */
+    var all = d.allTills || rows.length;
+    text(rows.length + (all > rows.length ? ' of ' + all : '') + ' tills' +
+         (idle ? ', ' + idle + (day ? ' did nothing' : ' quiet') : ''),
+         byKey['pos'].x + 16, y + RH / 2 + 34, byKey['pos'].w - 24, 26, '#c9d3e6', 'left', 600);
+    cellNum(byKey['agents'], y, fmt(day ? d.totals.yAgents : d.totals.agents), '', null, '#ffffff');
+    if (day) {
+      cellNum(byKey['yValue'], y, fmt(d.totals.yValue), '', null, '#ffffff', moneyPx);
+      cellNum(byKey['yVol'], y, fmt(d.totals.yVol), '', null, '#ffffff');
+      cellNum(byKey['share'], y, share(d.totals.yValue), '', null, '#ffffff');
+    } else {
+      cellNum(byKey['mValue'], y, fmt(d.totals.mValue), '', null, '#ffffff', moneyPx);
+      cellNum(byKey['mVol'], y, fmt(d.totals.mVol), '', null, '#ffffff');
+      cellNum(byKey['yValue'], y, fmt(d.totals.yValue), d.totals.yAgents ? fmt(d.totals.yAgents) + ' agents' : '', null, '#ffffff', moneyPx);
+      cellNum(byKey['days'], y, '', '', null, '#ffffff');
+    }
     y += RH;
     var ky = y + FOOT / 2;
-    text('A till with no transaction this month is printed in red, with the last day it moved.', M, ky, W - 2 * M - 700, 30, '#555555', 'left', 600);
-    text('Month to date, from the bank\'s own daily file.', W - M, ky, 650, 30, '#555555', 'right', 600);
+    text(day
+      ? 'A till that moved nothing on this day is printed in red. The share is of the WHOLE day, every till included.'
+      : 'A till with no transaction this month is printed in red, with the last day it moved.',
+      M, ky, W - 2 * M - 700, 30, '#555555', 'left', 600);
+    text(day
+      ? 'One day only, from the bank\'s own daily file.'
+      : 'Month to date, from the bank\'s own daily file.',
+      W - M, ky, 650, 30, '#555555', 'right', 600);
     return k.cv;
   }
 
@@ -9599,7 +9761,8 @@
    * settles, so nobody taps twice wondering whether it registered. */
   var NO_SPIN = { tab: 1, closeModal: 1, toggleTheme: 1, themePick: 1, palSet: 1, toggleLang: 1,
                   togglePw: 1, backToLogin: 1, agentClear: 1, flClear: 1,
-                  baseBand: 1, kpiMark: 1, reveal: 1, dlTab: 1, dlMode: 1 };
+                  baseBand: 1, kpiMark: 1, reveal: 1, dlTab: 1, dlMode: 1,
+                  dlTillWhen: 1, dlTillAll: 1, dlTill: 1 };
   function spinWhileBusy(node) {
     if (!node || node.tagName !== 'BUTTON' || node.classList.contains('loading')) return;
     var before = netCount;
@@ -9986,6 +10149,14 @@
       return;
     }
     if (a === 'dlTill') { dlTill(node.getAttribute('data-v')); return; }
+    if (a === 'dlTillWhen') { state._dlTillWhen = node.getAttribute('data-v'); dlPaint(); return; }
+    if (a === 'dlTillAll') {
+      var tAll = node.getAttribute('data-v') === '1';
+      state._dlTillOff = {};
+      if (!tAll) (((state._dlTills || {}).tills) || []).forEach(function (o) { state._dlTillOff[o.pos] = true; });
+      dlTillPickPaint();
+      return;
+    }
     if (a === 'dlGo') {
       var dlI = dlItem(node.getAttribute('data-k'));
       if (!dlI) return;
@@ -10271,11 +10442,23 @@
     if (n && n.getAttribute && n.getAttribute('data-change') === 'momxN') { state._momxMonths = Number(n.value) || 12; momxLoad(); return; }
     /* the Downloads window: one month for the tab, and the item picker */
     if (n && n.getAttribute && n.getAttribute('data-change') === 'dlMonth') {
-      state._dlMonth = n.value; state._dlCard = null; dlPaint(); return;
+      state._dlMonth = n.value; state._dlCard = null; state._dlTills = null; dlPaint(); return;
     }
     if (n && n.classList && n.classList.contains('dlCol')) {
       state._dlCols = dlCols();
       if (n.parentNode && n.parentNode.classList) n.parentNode.classList.toggle('on', n.checked);
+      return;
+    }
+    /* the tills are held by the ones switched OFF, so a till that turns up in
+     * tomorrow's file is on the picture rather than quietly missing from it */
+    if (n && n.classList && n.classList.contains('dlTillCol')) {
+      if (!state._dlTillOff) state._dlTillOff = {};
+      if (n.checked) delete state._dlTillOff[n.value]; else state._dlTillOff[n.value] = true;
+      if (n.parentNode && n.parentNode.classList) n.parentNode.classList.toggle('on', n.checked);
+      /* only the count changes - redrawing the whole list would take the
+       * keyboard's focus off the box the user has just ticked */
+      var tc = elById('dlTillCount');
+      if (tc) tc.textContent = tillCountText();
       return;
     }
     if (n && n.classList && n.classList.contains('dlW')) {
