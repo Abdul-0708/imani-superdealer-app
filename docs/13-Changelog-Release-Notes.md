@@ -5,6 +5,35 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.9.1 — 2026-12-11 · And how many of them were new
+
+v2.9.0's till contribution picture said how many agents each till served on the day. It did not
+say how many of those were being served for the **first time this month**, which is the figure
+the campaign is actually run on.
+
+- **A NEW column on the day picture**, headed **OF THEM NEW** - deliberately not "NEW AGENTS",
+  because it is a *subset* of the column beside it and must never be read as 12 served plus 3
+  new. The total line carries it too.
+- **Green where there are any.** A till that brought somebody in for the first time this month is
+  the whole point of the campaign, so the figure is not left looking like any other number.
+- **The footer says what it means**: those of the day's agents who had not transacted at all this
+  month before it.
+- **The till picker says it too** - *"Juma Said · 2,400,000 TZS · 4 new"* - so the choice of which
+  tills go on the picture is made with the figure in front of you.
+- The month picture is untouched: "new this month" is a question about one day, and the month
+  picture is not drawn for a day.
+
+The count is not a new idea - it is `crdb_daily.new_month`, decided when the bank's file is read
+by the same rule the officers' morning message already uses: everything that agent has done this
+month, he did on this day. The till report simply never carried it.
+
+Server: `crdb_tills_month()` now returns `yNew` per till and in the totals. CI asserts it against
+a real MySQL. No schema change - the column has been there since v2.5.
+
+APP_VERSION 2.9.1, assets v130.
+
+---
+
 ## v2.9.0 — 2026-12-11 · Each till's contribution for the day, and only the tills you want
 
 The till picture could only be drawn one way: every till, month to date. The bank's daily file

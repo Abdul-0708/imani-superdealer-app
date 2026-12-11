@@ -5969,7 +5969,7 @@ try {
         return ($b['mValue'] <=> $a['mValue']) ?: strcmp($a['pos'], $b['pos']);
       });
       $tot = array('mValue' => 0, 'mVol' => 0, 'agents' => 0, 'outValue' => 0, 'inValue' => 0,
-                   'yValue' => 0, 'yVol' => 0, 'yAgents' => 0);
+                   'yValue' => 0, 'yVol' => 0, 'yAgents' => 0, 'yNew' => 0);
       foreach ($tills as $x) foreach ($tot as $k => $z) $tot[$k] += (int)$x[$k];
       $quiet = 0;
       foreach ($tills as $x) if (!(int)$x['mVol']) $quiet++;

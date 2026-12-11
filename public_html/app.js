@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.9.0';
+  var APP_VERSION = '2.9.1';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -270,6 +270,7 @@
     'Which tills go on the picture': 'Till zipi ziwe kwenye picha',
     'tills on the picture': 'till ziko kwenye picha',
     'nothing that day': 'hakuna siku hiyo',
+    'new': 'wapya',
     'quiet this month': 'kimya mwezi huu',
     'NOBODY': 'HAKUNA',
     'None': 'Hakuna',
@@ -3411,7 +3412,8 @@
         /* the figure for the day being pictured, so the choice is made with
          * the number in front of him rather than from the till code alone */
         var fig = tillDay()
-          ? (o.yVol ? fmt(o.yValue) + ' TZS' : t('nothing that day'))
+          ? (o.yVol ? fmt(o.yValue) + ' TZS' + (o.yNew ? ' \u00b7 ' + fmt(o.yNew) + ' ' + t('new') : '')
+                    : t('nothing that day'))
           : (o.mVol ? fmt(o.mValue) + ' TZS' : t('quiet this month'));
         var who = o.bdoName || o.bdo || t('NOBODY');
         return '<label class="dl-item' + (isOn ? ' on' : '') + '">' +
@@ -3426,7 +3428,7 @@
   function tillPicked(d) {
     var off = state._dlTillOff || {};
     var rows = (d.tills || []).filter(function (o) { return !off[o.pos]; });
-    var tot = { mValue: 0, mVol: 0, agents: 0, outValue: 0, inValue: 0, yValue: 0, yVol: 0, yAgents: 0 };
+    var tot = { mValue: 0, mVol: 0, agents: 0, outValue: 0, inValue: 0, yValue: 0, yVol: 0, yAgents: 0, yNew: 0 };
     rows.forEach(function (o) {
       Object.keys(tot).forEach(function (k) { tot[k] += Number(o[k]) || 0; });
     });
@@ -7084,6 +7086,9 @@
       { k: 'loc', label: ['WHERE IT SITS'], w: 420 },
       { k: 'agents', label: ['AGENTS', 'SERVED'], w: 190 }
     ].concat(day ? [
+      /* OF THEM, NEW - a subset of the column before it, never an addition to
+       * it. Labelled "OF THEM" so nobody reads 12 served and 3 new as 15. */
+      { k: 'yNew', label: ['OF THEM', 'NEW'], w: 200 },
       { k: 'yValue', label: ['FLOAT THAT DAY', '(TZS)'], w: 380 },
       { k: 'yVol', label: ['TXNS'], w: 180 },
       { k: 'share', label: ['SHARE OF', 'THE DAY'], w: 260 }
@@ -7153,6 +7158,10 @@
       text(o.location || '-', byKey['loc'].x + 16, y + RH / 2, byKey['loc'].w - 24, 34, '#444444', 'left', 600, 20);
       cellNum(byKey['agents'], y, fmt(day ? o.yAgents : o.agents), '', null, quiet ? '#a3271b' : null);
       if (day) {
+        /* a till that brought somebody in for the first time this month is the
+         * whole point of the campaign, so the figure is green and not black */
+        cellNum(byKey['yNew'], y, fmt(o.yNew || 0), '',
+                (o.yNew ? '#dcf5d3' : null), (o.yNew ? '#1d6b2f' : (quiet ? '#a3271b' : '#777777')));
         cellNum(byKey['yValue'], y, fmt(o.yValue), '', null, quiet ? '#a3271b' : null, moneyPx);
         cellNum(byKey['yVol'], y, fmt(o.yVol), '', null, quiet ? '#a3271b' : null);
         cellNum(byKey['share'], y, share(o.yValue), '', null, quiet ? '#a3271b' : null);
@@ -7176,6 +7185,8 @@
          byKey['pos'].x + 16, y + RH / 2 + 34, byKey['pos'].w - 24, 26, '#c9d3e6', 'left', 600);
     cellNum(byKey['agents'], y, fmt(day ? d.totals.yAgents : d.totals.agents), '', null, '#ffffff');
     if (day) {
+      cellNum(byKey['yNew'], y, fmt(d.totals.yNew || 0), '', null,
+              (d.totals.yNew ? '#9ff0ae' : '#ffffff'));
       cellNum(byKey['yValue'], y, fmt(d.totals.yValue), '', null, '#ffffff', moneyPx);
       cellNum(byKey['yVol'], y, fmt(d.totals.yVol), '', null, '#ffffff');
       cellNum(byKey['share'], y, share(d.totals.yValue), '', null, '#ffffff');
@@ -7188,7 +7199,7 @@
     y += RH;
     var ky = y + FOOT / 2;
     text(day
-      ? 'A till that moved nothing on this day is printed in red. The share is of the WHOLE day, every till included.'
+      ? 'NEW is those of the day\'s agents who had not transacted at all this month before it. A till that moved nothing is in red; the share is of the WHOLE day, every till included.'
       : 'A till with no transaction this month is printed in red, with the last day it moved.',
       M, ky, W - 2 * M - 700, 30, '#555555', 'left', 600);
     text(day

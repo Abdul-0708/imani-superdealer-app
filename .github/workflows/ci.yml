@@ -115,6 +115,20 @@ jobs:
           $MYQ -e "DELETE FROM app_settings WHERE name = 'month_stats_$MM';"
           echo "office result counts the bank's own file too"
 
+          # ---------- THE DAY'S NEW AGENTS, PER TILL (v2.9.1) ----------
+          # The till picture names those of the day's agents who had not
+          # transacted at all this month before it. Prove the count comes back.
+          $MYQ -e "INSERT INTO crdb_tills (pos,label,bdo,location,by_user) \
+                   VALUES ('POS001','CI till','ci_bdo','CI town','superadmin');"
+          $MYQ -e "INSERT INTO crdb_daily (day,pos,acc,name,value,vol,new_month) VALUES \
+                   ('$MM-01','POS001','CI-BANK-1','BANK AGENT ONE',500000,7,1), \
+                   ('$MM-01','POS001','CI-NOBODY','AGENT WE DO NOT HAVE',90000,2,0);"
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=till_report&month=$MM" > /tmp/t1.json
+          # two agents on the till that day, one of them new
+          grep -q '"yAgents":2' /tmp/t1.json
+          grep -q '"yNew":1' /tmp/t1.json
+          echo "till report names the day's new agents"
+
           # ---------- THE OFFICE'S OWN COPY (v2.7) ----------
           # A BACKUP NOBODY HAS RESTORED IS NOT A BACKUP, so this does not
           # check that a file downloads - it puts the database copy back into

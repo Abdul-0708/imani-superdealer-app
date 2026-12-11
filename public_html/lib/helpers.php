@@ -10,7 +10,7 @@ date_default_timezone_set('Africa/Dar_es_Salaam');
 /* Bumped with every release. The browser compares it against its own copy and
  * warns loudly if only SOME files were uploaded (the classic half-deploy that
  * makes buttons mysteriously stop working). */
-define('APP_VERSION', '2.9.0');
+define('APP_VERSION', '2.9.1');
 ini_set('display_errors', '0');
 
 function respond($data, $status = 200) {
@@ -849,29 +849,36 @@ function crdb_tills_month($month, $last, $names = array()) {
   foreach ($pdo->query('SELECT pos, label, bdo, location FROM crdb_tills ORDER BY pos')->fetchAll() as $r) {
     $T[$r['pos']] = array('pos' => $r['pos'], 'label' => $r['label'], 'bdo' => $r['bdo'], 'bdoName' => $names[$r['bdo']] ?? $r['bdo'],
       'location' => $r['location'], 'mValue' => 0, 'mVol' => 0, 'agents' => 0, 'outValue' => 0, 'inValue' => 0,
-      'yValue' => 0, 'yVol' => 0, 'yAgents' => 0, 'lastDay' => '', 'activeDays' => 0);
+      'yValue' => 0, 'yVol' => 0, 'yAgents' => 0, 'yNew' => 0, 'lastDay' => '', 'activeDays' => 0);
   }
   $q = $pdo->prepare('SELECT pos, SUM(m_value) mv, SUM(m_vol) mvol, COUNT(DISTINCT acc) n, SUM(out_value) ov, SUM(in_value) iv
                       FROM crdb_served WHERE month = ? GROUP BY pos');
   $q->execute(array($month));
   foreach ($q->fetchAll() as $r) {
     if (!isset($T[$r['pos']])) $T[$r['pos']] = array('pos' => $r['pos'], 'label' => '', 'bdo' => '', 'bdoName' => '', 'location' => '',
-      'yValue' => 0, 'yVol' => 0, 'yAgents' => 0, 'lastDay' => '', 'activeDays' => 0);
+      'yValue' => 0, 'yVol' => 0, 'yAgents' => 0, 'yNew' => 0, 'lastDay' => '', 'activeDays' => 0);
     $T[$r['pos']]['mValue'] = (int)$r['mv']; $T[$r['pos']]['mVol'] = (int)$r['mvol']; $T[$r['pos']]['agents'] = (int)$r['n'];
     $T[$r['pos']]['outValue'] = (int)$r['ov']; $T[$r['pos']]['inValue'] = (int)$r['iv'];
   }
   if ((string)$last !== '') {
-    $q = $pdo->prepare('SELECT pos, SUM(value) v, SUM(vol) n, COUNT(DISTINCT acc) a FROM crdb_daily WHERE day = ? GROUP BY pos');
+    /* the day's own figures, and how many of those agents the day was their
+     * FIRST of the month - new_month is decided when the file is read, by the
+     * same rule the officers' morning message already uses: everything he has
+     * done this month, he did on this day. */
+    $q = $pdo->prepare('SELECT pos, SUM(value) v, SUM(vol) n, COUNT(DISTINCT acc) a,
+                               COUNT(DISTINCT CASE WHEN new_month = 1 THEN acc END) nw
+                        FROM crdb_daily WHERE day = ? GROUP BY pos');
     $q->execute(array($last));
     foreach ($q->fetchAll() as $r) if (isset($T[$r['pos']])) {
-      $T[$r['pos']]['yValue'] = (int)$r['v']; $T[$r['pos']]['yVol'] = (int)$r['n']; $T[$r['pos']]['yAgents'] = (int)$r['a'];
+      $T[$r['pos']]['yValue'] = (int)$r['v']; $T[$r['pos']]['yVol'] = (int)$r['n'];
+      $T[$r['pos']]['yAgents'] = (int)$r['a']; $T[$r['pos']]['yNew'] = (int)$r['nw'];
     }
   }
   $q = $pdo->prepare('SELECT pos, MAX(day) d, COUNT(DISTINCT CASE WHEN day >= ? AND day < ? THEN day END) n FROM crdb_daily GROUP BY pos');
   $q->execute(array($from, $to));
   foreach ($q->fetchAll() as $r) if (isset($T[$r['pos']])) { $T[$r['pos']]['lastDay'] = (string)$r['d']; $T[$r['pos']]['activeDays'] = (int)$r['n']; }
   foreach ($T as $p => $x) {
-    foreach (array('mValue', 'mVol', 'agents', 'outValue', 'inValue') as $k) if (!isset($T[$p][$k])) $T[$p][$k] = 0;
+    foreach (array('mValue', 'mVol', 'agents', 'outValue', 'inValue', 'yNew') as $k) if (!isset($T[$p][$k])) $T[$p][$k] = 0;
   }
   return $T;
 }
