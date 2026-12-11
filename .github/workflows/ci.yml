@@ -71,6 +71,50 @@ jobs:
           curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=months" | grep '"open"'
           echo "API smoke OK"
 
+          # ---------- THE OFFICE RESULT READS BOTH FILES (v2.8) ----------
+          # The served figure is the performance file and the bank's daily file
+          # put together, worked out in SQL at reading time. Both paths are
+          # exercised here against a real MySQL: the LEDGER one (no performance
+          # file yet) and the SNAPSHOT one (a file has been uploaded).
+          MYQ="mysql -h 127.0.0.1 -uroot -proot imani"
+          MM=$(date +%Y-%m)
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=dashboard" | grep -q '"servedBank":0'
+
+          # the bank's own file: one agent we hold, one we have never heard of
+          $MYQ -e "INSERT INTO agents (acc,name,branch,station) VALUES ('CI-BANK-1','BANK AGENT ONE','HYDOM','ARUSHA');"
+          $MYQ -e "INSERT INTO crdb_served (month,pos,acc,name,m_value,m_vol,out_value,out_vol,in_value,in_vol,as_of) \
+                   VALUES ('$MM','POS001','CI-BANK-1','BANK AGENT ONE',500000,7,0,0,0,0,'$MM-01'), \
+                          ('$MM','POS001','CI-NOBODY','AGENT WE DO NOT HAVE',90000,2,0,0,0,0,'$MM-01');"
+          $MYQ -e "INSERT INTO crdb_days (day,month,y_value,y_vol,y_agents,m_value,m_vol,m_agents,mapped,unserved,by_user) \
+                   VALUES ('$MM-01','$MM',1,1,1,590000,9,2,2,0,'superadmin');"
+          # the mark crdb_credit_served writes, which the ledger path reads
+          $MYQ -e "INSERT INTO agent_month_kpi (month,agent_id,kpi,bdo,source,awarded_by) \
+                   SELECT '$MM', id, 'served', 'ci_bdo', 'crdb', 'superadmin' FROM agents WHERE acc='CI-BANK-1';"
+
+          # PATH 1 - no performance file: the ledger is the office result, and
+          # the bank's half of it is named rather than hidden inside the total
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=dashboard" > /tmp/d1.json
+          grep -q '"servedBank":1' /tmp/d1.json
+          grep -q '"servedUnlisted":1' /tmp/d1.json
+          grep -q '"crdbDays":1' /tmp/d1.json
+
+          # PATH 2 - a performance file HAS been uploaded: its snapshot is the
+          # office result, and the bank's agent is ADDED to it, not lost
+          $MYQ -e "INSERT INTO app_settings (name,value) VALUES ('month_stats_$MM', \
+                   '{\"serving\":5,\"float\":0,\"visits\":0,\"apk\":0,\"waked\":0,\"lost\":0,\"net_active\":0,\"withdraw\":0,\"accel\":0,\"custom\":{},\"_stations\":{\"ARUSHA\":{\"serving\":5,\"float\":0,\"visits\":0,\"apk\":0,\"waked\":0,\"lost\":0,\"net_active\":0,\"custom\":{}}}}') \
+                   ON DUPLICATE KEY UPDATE value = VALUES(value);"
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=dashboard" > /tmp/d2.json
+          grep -q '"servedFile":5' /tmp/d2.json
+          grep -q '"servedBank":1' /tmp/d2.json
+          # one region alone reads exactly the same way, and a region the bank
+          # did not touch is not given somebody else's agents
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=dashboard&station=ARUSHA" | grep -q '"servedBank":1'
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=dashboard&station=SINGIDA" | grep -q '"servedBank":0'
+          # leave the month as we found it, so the backup checks below see a
+          # database nothing has been bolted onto
+          $MYQ -e "DELETE FROM app_settings WHERE name = 'month_stats_$MM';"
+          echo "office result counts the bank's own file too"
+
           # ---------- THE OFFICE'S OWN COPY (v2.7) ----------
           # A BACKUP NOBODY HAS RESTORED IS NOT A BACKUP, so this does not
           # check that a file downloads - it puts the database copy back into

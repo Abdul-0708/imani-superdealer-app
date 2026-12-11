@@ -558,6 +558,17 @@ try {
       $stationStats = ($station !== '' && isset($byStation[$station])) ? $byStation[$station] : null;
 
       $oa = office_attainment($month, $station);
+      /*
+       * THE STATION'S TILES READ THE SNAPSHOT SLICE DIRECTLY, so the bank's own
+       * serves have to be added here too - otherwise picking a region would
+       * quietly drop them and the region's cards would disagree with the
+       * office's. Same figure, same source: crdb_served_extra().
+       */
+      if ($stationStats !== null) {
+        $stationStats['serving'] = (int)(isset($stationStats['serving']) ? $stationStats['serving'] : 0)
+                                 + (int)$oa['servedBank'];
+      }
+      $bankFile = crdb_served_extra($month);
 
       if ($station !== '') {
         $tq = db()->prepare('SELECT COUNT(*) c FROM agents WHERE station = ?');
@@ -575,6 +586,15 @@ try {
             db()->query('SELECT month FROM months WHERE status = "AWAITING" ORDER BY month DESC LIMIT 6')->fetchAll()),
         'totalAgents' => $tot, 'attainment' => $oa['attainment'], 'achievement' => $oa['achievement'],
         'weighted' => $oa['weighted'], 'fromUpload' => $oa['fromUpload'],
+        /* how the served figure splits: this week's file, and the bank's own
+         * daily file on top of it. Plus the bank's agents we have no record of,
+         * which are counted nowhere until somebody adds them to the list. */
+        'servedFile' => $oa['servedFile'], 'servedBank' => $oa['servedBank'],
+        'servedUnlisted' => $oa['servedUnlisted'],
+        /* and the bank's file this reads from, by name: how many days of it the
+         * month has and the last one, so the screen can quote its source */
+        'crdbDays' => $bankFile['days'],
+        'crdbLastText' => $bankFile['last'] !== '' ? date('j M Y', strtotime($bankFile['last'])) : '',
         'waked' => $oa['waked'], 'lost' => $oa['lost'],
         'stations' => $stations, 'station' => $station, 'stationStats' => $stationStats,
         'targetsFrom' => $oa['targetsFrom'],

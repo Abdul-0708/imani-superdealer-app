@@ -10,7 +10,7 @@ date_default_timezone_set('Africa/Dar_es_Salaam');
 /* Bumped with every release. The browser compares it against its own copy and
  * warns loudly if only SOME files were uploaded (the classic half-deploy that
  * makes buttons mysteriously stop working). */
-define('APP_VERSION', '2.7.0');
+define('APP_VERSION', '2.8.0');
 ini_set('display_errors', '0');
 
 function respond($data, $status = 200) {
@@ -390,6 +390,74 @@ function crdb_credit_served($month, $username) {
     $done += $ins->rowCount();
   }
   return array($done, $missing);
+}
+
+/*
+ * ================= THE BANK'S FILE IS A PERFORMANCE FILE (v2.8) =================
+ *
+ * The CRDB daily file is a performance file like any other - it simply comes
+ * every day instead of every week. An agent it shows transacting this month
+ * WAS served, whether or not this week's paperwork happens to list him, so the
+ * office result is the UNION of the two files and never the newer one alone.
+ *
+ * This returns the bank's served agents that the CURRENT performance file does
+ * NOT already count - "current" meaning the same file accel_map() reads, the
+ * final one if the OM has ticked one, else the newest. Counted per SA station
+ * as well as office-wide, because the office result can be read one region at
+ * a time and the two must always agree.
+ *
+ * It is worked out at READING time and never written into the upload snapshot:
+ * the snapshot stays the photograph that one file took, so no upload, re-upload
+ * or erase can lose the bank's half, in whatever order they arrive.
+ *
+ * 'unlisted' is however many agents the bank served that are in no agent record
+ * of ours. They have no station, so they cannot join any station's attainment
+ * and they are NOT counted - the CRDB screen names them, and they belong in the
+ * agent list before they can count anywhere.
+ */
+function crdb_served_extra($month) {
+  static $cache = array();
+  if (isset($cache[$month])) return $cache[$month];
+  $out = array('total' => 0, 'stations' => array(), 'unlisted' => 0, 'days' => 0, 'last' => '');
+  try {
+    $lu = latest_perf_upload($month);
+    $q = db()->prepare("SELECT UPPER(TRIM(a.station)) st, COUNT(DISTINCT a.id) n
+                        FROM crdb_served s
+                        JOIN agents a ON a.acc = s.acc
+                        WHERE s.month = ? AND s.m_vol > 0
+                          AND NOT EXISTS (SELECT 1 FROM service_history h
+                                          WHERE h.upload_id = ? AND h.agent_id = a.id
+                                            AND h.served_status = 'SERVED')
+                        GROUP BY UPPER(TRIM(a.station))");
+    $q->execute(array($month, $lu ? (int)$lu['id'] : 0));
+    /* A blank station cell is the home station, the very rule the performance
+     * upload follows - never a region of its own, and never dropped. */
+    $home = strtoupper(setting_get('home_station', 'ARUSHA'));
+    $ex = perf_excluded_stations($month);
+    foreach ($q->fetchAll() as $r) {
+      $st = (string)$r['st'] !== '' ? (string)$r['st'] : $home;
+      /* a station the office no longer works is not read at all - the same
+       * rule the file obeys, so the total still equals the stations summed */
+      if (in_array($st, $ex, true)) continue;
+      if (!isset($out['stations'][$st])) $out['stations'][$st] = 0;
+      $out['stations'][$st] += (int)$r['n'];
+      $out['total'] += (int)$r['n'];
+    }
+    $uq = db()->prepare('SELECT COUNT(DISTINCT s.acc) n FROM crdb_served s
+                         LEFT JOIN agents a ON a.acc = s.acc
+                         WHERE s.month = ? AND s.m_vol > 0 AND a.id IS NULL');
+    $uq->execute(array($month));
+    $out['unlisted'] = (int)$uq->fetch()['n'];
+    /* and which days of the bank's file the month actually has, so a screen
+     * can name the file it is quoting instead of just adding its figure in */
+    $dq = db()->prepare('SELECT COUNT(*) n, MAX(day) d FROM crdb_days WHERE month = ?');
+    $dq->execute(array($month));
+    $dr = $dq->fetch();
+    $out['days'] = (int)($dr['n'] ?? 0);
+    $out['last'] = (string)($dr['d'] ?? '');
+  } catch (Exception $e) { /* no CRDB file for this month yet */ }
+  $cache[$month] = $out;
+  return $out;
 }
 
 /*
@@ -2229,9 +2297,24 @@ function month_actuals($month, $station = '') {
         $s = $sum;
       }
       $custom = (isset($s['custom']) && is_array($s['custom'])) ? $s['custom'] : array();
+      /*
+       * AND THE BANK'S OWN SERVES ON TOP (v2.8). The file's photograph is left
+       * exactly as it was taken; the agents CRDB's daily file shows transacting,
+       * whom this file does not already count, are ADDED. The two files are a
+       * union - a serve the bank saw is never deleted by the week's paperwork.
+       */
+      $bank = crdb_served_extra($month);
+      $addServed = $station !== ''
+        ? (int)(isset($bank['stations'][$station]) ? $bank['stations'][$station] : 0)
+        : (int)$bank['total'];
+      $fileServed = (int)($s['serving'] ?? 0);
       return array(
         'custom' => $custom,
-        'served' => (int)($s['serving'] ?? 0),
+        'served' => $fileServed + $addServed,
+        /* the split, so the screen can SAY which file each serve came from */
+        'servedFile' => $fileServed,
+        'servedBank' => $addServed,
+        'servedUnlisted' => (int)$bank['unlisted'],
         'float' => (float)($s['float'] ?? 0),
         'visit' => (int)($s['visits'] ?? 0),
         'apk' => (int)($s['apk'] ?? 0),
@@ -2281,6 +2364,18 @@ function month_actuals($month, $station = '') {
     $d->execute(array($month));
     $k['float'] += (float)$d->fetch()['f'];
   }
+  /*
+   * With no performance file yet, the ledger IS the office result - and the
+   * bank's own marks are in it (source 'crdb'), so the serving figure already
+   * carries them. Split it out anyway: a month whose only file is the bank's
+   * must say so, rather than reading as though nothing had been uploaded.
+   */
+  $bq = db()->prepare("SELECT COUNT(*) n FROM agent_month_kpi k JOIN agents a ON a.id = k.agent_id
+                       WHERE k.month = ? AND k.kpi = 'served' AND k.source = 'crdb'" . $stFilter);
+  $bq->execute(array_merge(array($month), $stVals));
+  $k['servedBank'] = (int)$bq->fetch()['n'];
+  $k['servedFile'] = max(0, (int)$k['served'] - $k['servedBank']);
+  $k['servedUnlisted'] = (int)crdb_served_extra($month)['unlisted'];
   return $k;
 }
 
@@ -2540,6 +2635,10 @@ function office_attainment($month, $station = '') {
   $achievement = $wsum > 0 ? (int)round($wacc / $wsum) : ($nn ? (int)round($sum / $nn) : null);
   return array('attainment' => $att, 'achievement' => $achievement, 'weighted' => $wsum > 0,
                'fromUpload' => !empty($a['fromUpload']), 'waked' => $a['waked'], 'lost' => $a['lost'],
+               /* which file each serve came from - the screen says it out loud */
+               'servedFile' => (int)($a['servedFile'] ?? 0),
+               'servedBank' => (int)($a['servedBank'] ?? 0),
+               'servedUnlisted' => (int)($a['servedUnlisted'] ?? 0),
                'station' => $station, 'targetsFrom' => $targetsFrom);
 }
 

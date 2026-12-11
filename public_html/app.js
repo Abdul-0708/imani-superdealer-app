@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.7.0';
+  var APP_VERSION = '2.8.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -185,7 +185,6 @@
     'Top performing - weighted score': 'Wanaoongoza - alama ya uzito',
     'Weighted score': 'Alama ya uzito',
     'on time': 'kwa wakati',
-    'Search in': 'Tafuta kwenye',
     'Everything': 'Kila kitu',
     'Any': 'Yoyote',
     'High-earner list': 'Orodha ya mapato',
@@ -253,14 +252,32 @@
     'across every BDO': 'kwa kila BDO',
     'Open the BDO first': 'Fungua BDO kwanza',
     'Proof rules for this BDO': 'Sheria za uthibitisho kwa BDO huyu',
-    'THE OFFICE RESULT - FROM THE PERFORMANCE FILE': 'MATOKEO YA OFISI - KUTOKA FAILI LA UTENDAJI',
+    /* the office result's own cards - every word on them, so the screen does
+     * not read half in Swahili and half in English */
+    'Performance for': 'Utendaji wa',
+    'target': 'lengo',
+    'weight': 'uzito',
+    'Float served': 'Float iliyotolewa',
+    'Net active': 'Walioongezeka (halisi)',
+    'Txn acceleration': 'Kuongeza miamala',
+    'Total agents': 'Mawakala wote',
+    'woken': 'walioamshwa',
+    'lost': 'waliopotea',
+    'agents at their withdraw target': 'mawakala waliofikia lengo lao la kutoa fedha',
+    'THE OFFICE RESULT - FROM THE PERFORMANCE FILES': 'MATOKEO YA OFISI - KUTOKA MAFAILI YA UTENDAJI',
+    'of them from the bank\'s own file': 'wametoka katika faili la benki yenyewe',
+    'agents the bank served are not in the agent list': 'mawakala waliohudumiwa na benki hawapo katika orodha ya mawakala',
+    'main KPIs from the uploaded performance file': 'vipimo vikuu kutoka faili la utendaji lililopakiwa',
+    'main KPIs from the bank\'s daily file': 'vipimo vikuu kutoka faili la kila siku la benki',
+    'and the bank\'s daily file': 'na faili la kila siku la benki',
+    'no performance file uploaded yet': 'hakuna faili la utendaji lililopakiwa bado',
+    'to': 'hadi',
     'THE SAME MONTH - FILE PLUS FIELD': 'MWEZI HUOHUO - FAILI PAMOJA NA KAZI YA UWANDANI',
-    'The office result exactly as the uploaded file reports it. This is the number the commission is settled on.':
-      'Matokeo ya ofisi kama faili lililopakiwa linavyoripoti. Hii ndiyo namba kamisheni inayolipwa kwayo.',
+    'The office result exactly as the uploaded files report it: the performance file, and every agent the bank\'s own daily file shows transacting. This is the number the commission is settled on.':
+      'Matokeo ya ofisi kama mafaili yaliyopakiwa yanavyoyaeleza: faili la utendaji, na kila wakala ambaye faili la kila siku la benki linaonyesha amefanya miamala. Hii ni namba ambayo kamisheni inalipwa kwayo.',
     'Same month and station as the section above.': 'Mwezi na kituo sawa na sehemu iliyo juu.',
     'BDOs': 'Maafisa (BDO)',
     'BDO': 'BDO',
-    'BDOs': 'BDO',
     'Base': 'Msingi',
     'Covered': 'Imefikiwa',
     'High earners served': 'Wanaolipa zaidi waliohudumiwa',
@@ -275,7 +292,6 @@
     'All BDOs': 'BDO wote',
     'His round': 'Mzunguko wake',
     'His whole round': 'Mzunguko wake wote',
-    'Still to serve': 'Bado kuhudumia',
     'not served': 'hajahudumiwa',
     'all served': 'wote wamehudumiwa',
     'to go': 'zimebaki',
@@ -339,9 +355,7 @@
       'Ufikiaji wa base - kila BDO amehudumia kiasi gani cha mzunguko wake',
     'His round is the agents carried from last month plus anyone added to him this month. Served counts the ones he has actually done.':
       'Mzunguko wake ni mawakala waliobebwa kutoka mwezi uliopita pamoja na walioongezwa mwezi huu. Waliohudumiwa ni wale aliowafanyia kweli.',
-    'His round': 'Mzunguko wake',
     'Still to serve': 'Waliobaki kuhudumiwa',
-    'Covered': 'Amefikia',
     'No BDO has a round for this month yet.': 'Hakuna BDO mwenye mzunguko wa mwezi huu bado.',
     'Loading the photo...': 'Inapakia picha...',
     'Open the photo in a new tab': 'Fungua picha kwenye kichupo kipya',
@@ -425,7 +439,6 @@
     'No recruitment recorded this month yet.': 'Hakuna uandikishaji uliorekodiwa mwezi huu bado.',
     'e.g. 6 files handed over at the branch on the 12th': 'mf. faili 6 zilikabidhiwa tawini tarehe 12',
     'Note': 'Maelezo',
-    'Total': 'Jumla',
     'TOTAL': 'JUMLA',
     'Saved': 'Imehifadhiwa',
     'Downloaded': 'Imepakuliwa',
@@ -502,14 +515,12 @@
       'Ambatanisha picha ya risiti - maandishi hayakubaliki kwa kuamsha',
     'KPI still to do': 'KPI iliyobaki',
     'Search in': 'Tafuta katika',
-    'Everything': 'Kila kitu',
     'Served': 'Amehudumiwa',
     'Not served yet': 'Hajahudumiwa bado',
     'Already served': 'Tayari amehudumiwa',
     'Missing': 'Haipo',
     'Captured': 'Imechukuliwa',
     'Sort by': 'Panga kwa',
-    'High-earner list': 'Orodha ya wanaolipa zaidi',
     'Most still to do': 'Waliobaki zaidi',
     'Acceleration': 'Kuongeza miamala',
     'Still short': 'Bado hawajafikia',
@@ -550,7 +561,6 @@
       'Orodha ya kamisheni ya OM, inalinganishwa papo hapo: wasiohudumiwa tu ndio wanaonekana. Chagua SA station yako kwanza.',
     'pick...': 'chagua...',
     'Show list': 'Onyesha orodha',
-    'All stations': 'Station zote',
     'Pick your SA station first': 'Chagua SA station yako kwanza',
     'already served': 'wamehudumiwa tayari',
     'showing the NOT-served only': 'inaonyesha wasiohudumiwa tu',
@@ -659,10 +669,6 @@
     'shown': 'zinaonyeshwa',
     'No live BDO marks in this month yet.': 'Hakuna alama za moja kwa moja za BDO mwezi huu bado.',
     'Flag details moved to their own tab.': 'Maelezo ya alama yamehamishiwa kwenye tabu yao.',
-    'Open Flags': 'Fungua Alama',
-    'All BDOs': 'BDO wote',
-    'All': 'Zote',
-    'Load': 'Pakia',
     'Detail': 'Maelezo',
     'Branch': 'Tawi',
     'Station': 'Kituo',
@@ -699,7 +705,6 @@
     'proof': 'uthibitisho',
     'Activeness': 'Activeness',
     'Visits': 'Visits',
-    'Served': 'Served',
     'App files do not match': 'Faili za mfumo hazilingani',
     'Browser files are version': 'Faili za kivinjari ni toleo',
     'the server is': 'seva ni',
@@ -725,7 +730,6 @@
       'Waliokuwa ACTIVE mwezi uliopita kwanza: wamekaa kimya - waamshe kabla mwezi haujaisha. Kuamsha kunahitaji uthibitisho wa risiti na mahali alipo.',
     'My Dashboard': 'Dashibodi Yangu',
     'your own performance only': 'utendaji wako pekee',
-    'Month': 'Mwezi',
     'Inactive visited': 'Inactive waliotembelewa',
     'Waked up': 'Walioamshwa',
     'Forms submitted': 'Fomu zilizowasilishwa',
@@ -801,7 +805,6 @@
       'Kila till katika faili la benki: nani anaishika, iko wapi, imehudumia kiasi gani mwezi huu - na zilizokaa kimya, kwa rangi nyekundu.',
     'Show it here first': 'Ionyeshe hapa kwanza',
     'Officer': 'Ofisa',
-    'Day': 'Siku',
     'Sweep': 'Sweep',
     'Pick an officer first': 'Chagua ofisa kwanza',
     'Pick a sweep first': 'Chagua sweep kwanza',
@@ -2231,7 +2234,16 @@
         return bits.join(' &middot; ');
       }
       var tiles = achievementHero(d.achievement, d.weighted);
-      if (shown('serving')) tiles += kpiTile('users', t('Served') + stTag, fmt(cardVal('serving')), null, null, wsub('serving'), attOf('serving').pct);
+      /*
+       * WHICH FILE THE SERVES CAME FROM (v2.8). The office result is the two
+       * performance files put together - the week's paperwork and the bank's
+       * own daily file - so the card says the bank's share out loud rather than
+       * leaving the OM to wonder which file the number is from.
+       */
+      var bankShare = (d.servedBank || 0)
+        ? fmt(d.servedBank) + ' ' + t('of them from the bank\'s own file')
+        : '';
+      if (shown('serving')) tiles += kpiTile('users', t('Served') + stTag, fmt(cardVal('serving')), null, null, wsub('serving', bankShare), attOf('serving').pct);
       if (shown('float')) tiles += kpiTile('dollar', t('Float served') + stTag, fmt(cardVal('float')), null, null, wsub('float', 'TZS'), attOf('float').pct);
       if (shown('visits')) tiles += kpiTile('target', t('Visits') + stTag, fmt(cardVal('visits')), null, null, wsub('visits'), attOf('visits').pct);
       if (shown('activeness')) tiles += kpiTile('zap', t('Net active') + stTag,
@@ -2247,9 +2259,18 @@
       tiles += kpiTile('users', t('Total agents') + stTag, fmt(d.totalAgents), null, null, '');
 
       v.innerHTML =
-        noticeHtml() + greetingLine() + '<h1 class="page-title">' + t('Dashboard') + '</h1><p class="page-sub">Performance for ' + esc(monthWords(d.month)) +
+        noticeHtml() + greetingLine() + '<h1 class="page-title">' + t('Dashboard') + '</h1><p class="page-sub">' + t('Performance for') + ' ' + esc(monthWords(d.month)) +
         (d.status ? ' &middot; <span class="pill ' + (d.status === 'OPEN' ? 'gold' : d.status === 'AWAITING' ? 'fire' : 'dim') + '">' + d.status + '</span>' : '') +
-        (d.fromUpload ? ' &middot; main KPIs from the uploaded performance file' : ' &middot; <span class="pill dim">no performance file uploaded yet</span>') + '</p>' +
+        /* WHAT THIS MONTH'S FIGURES ARE BUILT FROM, named file by file. A month
+         * whose only upload is the bank's daily file is NOT a month with
+         * nothing in it, and must not read as one. */
+        (d.fromUpload
+          ? ' &middot; ' + t('main KPIs from the uploaded performance file') +
+            (d.crdbDays ? ' ' + t('and the bank\'s daily file') + (d.crdbLastText ? ' ' + t('to') + ' ' + esc(d.crdbLastText) : '') : '')
+          : d.crdbDays
+            ? ' &middot; ' + t('main KPIs from the bank\'s daily file') + (d.crdbLastText ? ' ' + t('to') + ' ' + esc(d.crdbLastText) : '') +
+              ' &middot; <span class="pill dim">' + t('no performance file uploaded yet') + '</span>'
+            : ' &middot; <span class="pill dim">' + t('no performance file uploaded yet') + '</span>') + '</p>' +
         /* the controls for everything below, not a panel of their own */
         '<div class="toolbar"><div class="field"><label>Month</label><input id="dashMonth" type="month" value="' + esc(d.month) + '"></div>' +
         '<div class="field"><label>SA Station</label><select data-change="dashStation">' +
@@ -2293,8 +2314,11 @@
             '<div class="spacer"></div><button class="ghost mini" data-action="tab" data-tab="reports" data-sub="upload">' + t('Go to Weekly Upload') + '</button>' +
             '</div></div>'
           : '') +
-        '<h2 class="sec-head">' + svg('upload') + ' ' + t('THE OFFICE RESULT - FROM THE PERFORMANCE FILE') + '</h2>' +
-        '<p class="page-sub">' + t('The office result exactly as the uploaded file reports it. This is the number the commission is settled on.') + '</p>' +
+        '<h2 class="sec-head">' + svg('upload') + ' ' + t('THE OFFICE RESULT - FROM THE PERFORMANCE FILES') + '</h2>' +
+        '<p class="page-sub">' + t('The office result exactly as the uploaded files report it: the performance file, and every agent the bank\'s own daily file shows transacting. This is the number the commission is settled on.') +
+        (d.servedUnlisted
+          ? ' <span class="pill gold">' + fmt(d.servedUnlisted) + ' ' + t('agents the bank served are not in the agent list') + '</span>'
+          : '') + '</p>' +
         '<div class="grid cards dash-tiles">' + tiles + '</div>' +
         '<div id="raceBox"></div>' +
         '<div id="flagAlert"></div>' +

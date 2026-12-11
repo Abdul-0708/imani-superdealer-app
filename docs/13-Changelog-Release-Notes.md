@@ -5,6 +5,52 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.8.0 — 2026-12-11 · The bank's daily file counts on the office result too
+
+v2.6.1 stopped a weekly performance file from DELETING the serves CRDB's daily file had
+recorded. It did not make those serves COUNT on the office result, because that figure is read
+from a different place: the snapshot each performance upload takes of its own rows. The bank's
+file writes no snapshot, so the headline "Served" - **the number the commission is settled on** -
+was the week's paperwork alone, and an agent only the bank saw transacting was invisible on it.
+
+- **The office result is now the two files put together.** Every agent the bank's own daily file
+  shows transacting this month is counted as served, on top of the agents the performance file
+  lists. One agent, one serve: an agent in both files counts once.
+- **Worked out at reading time, never written into the snapshot.** The performance file's
+  photograph is left exactly as it was taken, so no upload, re-upload or erase can lose the
+  bank's half, whichever order the two files arrive in.
+- **The same for one region.** Picking an SA station adds that station's own bank serves, so a
+  region's cards can never disagree with the office's. A blank station cell is the home station -
+  the same rule the performance upload follows - and a station the office no longer works is read
+  by neither file.
+- **The screen says which file each serve came from.** The Served card carries "63 of them from
+  the bank's own file", and the line under the title names every file the month's figures were
+  built from, the bank's by its date: *"main KPIs from the uploaded performance file and the
+  bank's daily file to 9 Dec 2026"*.
+- **A month whose only upload is the bank's file no longer reads as empty.** It used to say "no
+  performance file uploaded yet" and leave it there; it now says the figures come from the bank's
+  daily file, and still notes that the performance file is outstanding.
+- **The heading no longer says something untrue.** "FROM THE PERFORMANCE FILE" is now "FROM THE
+  PERFORMANCE FILES", and the sentence under it names both.
+- **Agents the bank served that are in no agent record are called out, not quietly dropped.** They
+  have no station, so they can join no region's attainment and are counted nowhere - the office
+  result now says how many there are, so somebody can add them to the list.
+- This flows to **Target Attainment** and to the **suggested achievement on commission**, which read
+  the same office figures.
+
+### Swahili
+- **"Served" was showing in English even in Swahili** - the word was listed twice in the
+  translation table and the second entry was the untranslated one, which silently won. Sixteen
+  duplicated keys are now one each, seven of which had two different translations; where they
+  disagreed the better Swahili was kept.
+- The office result's cards no longer read half in Swahili: **Performance for, target, weight,
+  Float served, Net active, Txn acceleration, Total agents, woken, lost** and *agents at their
+  withdraw target* are translated, along with every new line above.
+
+No schema change. APP_VERSION 2.8.0, assets v128.
+
+---
+
 ## v2.7.0 — 2026-12-10 · The office's own copy, and one doorway per question
 
 A professional check of what this app actually carries: 12 nav entries opening 22 screens, 148
