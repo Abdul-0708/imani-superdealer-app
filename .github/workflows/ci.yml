@@ -115,9 +115,10 @@ jobs:
           $MYQ -e "DELETE FROM app_settings WHERE name = 'month_stats_$MM';"
           echo "office result counts the bank's own file too"
 
-          # ---------- THE DAY'S NEW AGENTS, PER TILL (v2.9.1) ----------
-          # The till picture names those of the day's agents who had not
-          # transacted at all this month before it. Prove the count comes back.
+          # ---------- THE DAY'S AGENTS, PER TILL (v2.9.1, v2.10.0) ----------
+          # The till picture names the day's agents and marks those who had
+          # not transacted at all this month before it. The names ride only
+          # when asked for - a row per agent is not a row per till.
           $MYQ -e "INSERT INTO crdb_tills (pos,label,bdo,location,by_user) \
                    VALUES ('POS001','CI till','ci_bdo','CI town','superadmin');"
           $MYQ -e "INSERT INTO crdb_daily (day,pos,acc,name,value,vol,new_month) VALUES \
@@ -127,6 +128,12 @@ jobs:
           # two agents on the till that day, one of them new
           grep -q '"yAgents":2' /tmp/t1.json
           grep -q '"yNew":1' /tmp/t1.json
+          # the agent list is only sent when a picture is going to print it
+          grep -q '"dayAgents"' /tmp/t1.json && { echo "agents sent unasked"; exit 1; } || true
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=till_report&month=$MM&agents=1" > /tmp/t2.json
+          grep -q '"dayAgents"' /tmp/t2.json
+          grep -q '"BANK AGENT ONE"' /tmp/t2.json
+          grep -q '"new":true' /tmp/t2.json
           echo "till report names the day's new agents"
 
           # ---------- THE OFFICE'S OWN COPY (v2.7) ----------

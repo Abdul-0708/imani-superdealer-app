@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.9.1';
+  var APP_VERSION = '2.10.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -269,6 +269,10 @@
     'Yesterday only': 'Jana pekee',
     'Which tills go on the picture': 'Till zipi ziwe kwenye picha',
     'tills on the picture': 'till ziko kwenye picha',
+    'List every agent each till served': 'Orodhesha kila wakala kila till ilimhudumia',
+    'Too many for one picture': 'Ni wengi mno kwa picha moja',
+    'agents across': 'mawakala katika',
+    'tills. Pick fewer tills, or turn the agent list off.': 'till. Chagua till chache, au zima orodha ya mawakala.',
     'nothing that day': 'hakuna siku hiyo',
     'new': 'wapya',
     'quiet this month': 'kimya mwezi huu',
@@ -3322,6 +3326,12 @@
       '<button class="role-chip' + (tillDay() ? ' active' : '') + '" data-action="dlTillWhen" data-v="day">' +
       t('Yesterday only') + '</button>' +
       '</div></div>' +
+      (tillDay()
+        ? '<label class="dl-item on" style="max-width:520px;margin-top:10px">' +
+          '<input type="checkbox" id="dlTillNames"' + (state._dlTillNames === false ? '' : ' checked') +
+          ' data-change="dlTillNames">' +
+          '<span class="dl-name">' + t('List every agent each till served') + '</span></label>'
+        : '') +
       '<div class="sec"><h3>' + t('Which tills go on the picture') + '</h3>' +
       '<div id="dlTillPick"><div class="note">' + t('Loading') + '...</div></div></div>' +
       '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:14px">' +
@@ -3378,13 +3388,22 @@
    * of silently missing from it.
    */
   function tillDay() { return state._dlTillWhen === 'day'; }
+  /* the agent list is on unless somebody turns it off */
+  function tillNames() { return tillDay() && state._dlTillNames !== false; }
   function dlTillLoad() {
     var box = elById('dlTillPick');
     if (!box) return;
-    api('till_report', { qs: '&month=' + encodeURIComponent(dlMonth()), silent: true }).then(function (d) {
-      state._dlTills = d;
-      dlTillPickPaint();
-    }, function (e) { state._dlTills = null; var b = elById('dlTillPick'); if (b) b.innerHTML = errBox(e); });
+    /* A ROW PER AGENT IS NOT A ROW PER TILL. The names are only worth sending
+     * when a picture is going to print them, so the month picture and the
+     * workbook never carry them down a phone line. */
+    var wantNames = tillDay();
+    var key = dlMonth() + '|' + (wantNames ? 'named' : 'plain');
+    if (state._dlTills && state._dlTillsKey === key) { dlTillPickPaint(); return; }
+    api('till_report', { qs: '&month=' + encodeURIComponent(dlMonth()) + (wantNames ? '&agents=1' : ''), silent: true })
+      .then(function (d) {
+        state._dlTills = d; state._dlTillsKey = key;
+        dlTillPickPaint();
+      }, function (e) { state._dlTills = null; state._dlTillsKey = ''; var b = elById('dlTillPick'); if (b) b.innerHTML = errBox(e); });
   }
   function dlTillPickPaint() {
     var b = elById('dlTillPick');
@@ -3449,7 +3468,13 @@
     var pick = tillPicked(d);
     if (!pick.tills.length) { toast(t('Tick at least one till for the picture'), 'warn'); return; }
     if (tillDay() && !pick.lastText) { toast(t('No day of the bank\'s file in this month yet'), 'warn'); return; }
-    var cv = tillPng(pick, { day: tillDay() });
+    var cv = tillPng(pick, { day: tillDay(), agents: tillNames() });
+    if (!cv) {
+      var nAg = pick.tills.reduce(function (n, o) { return n + ((o.dayAgents || []).length); }, 0);
+      toast(t('Too many for one picture') + ': ' + fmt(nAg) + ' ' + t('agents across') + ' ' +
+            fmt(pick.tills.length) + ' ' + t('tills. Pick fewer tills, or turn the agent list off.'), 'warn');
+      return;
+    }
     var base = tillDay()
       ? 'Till contribution - ' + (pick.lastText || pick.monthName)
       : 'Till performance - ' + pick.monthName;
@@ -7078,8 +7103,17 @@
   function tillPng(d, opt) {
     var day = !!(opt && opt.day);
     var M = 60, HEAD = 250, TH = 120, RH = 120, FOOT = 120;
+    /* the agent list under the summary: a band per till, then its agents in
+     * three columns. Sized so a name is still read from across a room. */
+    var AGC = 3, ABAND = 96, AROW = 58, APAD = 26;
     var rows = d.tills || [];
-    var H = HEAD + TH + RH * (rows.length + 1) + FOOT;
+    var named = day && (opt && opt.agents) ? rows.filter(function (o) { return (o.dayAgents || []).length; }) : [];
+    var aH = 0;
+    named.forEach(function (o) {
+      aH += ABAND + Math.ceil((o.dayAgents || []).length / AGC) * AROW + APAD;
+    });
+    if (named.length) aH += 110;   /* the section's own heading */
+    var H = HEAD + TH + RH * (rows.length + 1) + aH + FOOT;
     var cols = [
       { k: 'pos', label: ['TILL (POS)'], w: 330 },
       { k: 'bdo', label: ['HELD BY'], w: 380 },
@@ -7099,6 +7133,13 @@
       { k: 'days', label: ['DAYS', 'WORKED'], w: 190 }
     ]);
     var W = picCols(cols, M);
+    /*
+     * A CANVAS THE PHONE WILL ACTUALLY MAKE. iOS Safari refuses one over about
+     * 16.7 million pixels and hands back a blank image rather than an error -
+     * a silently empty PNG is the worst thing this could do, so the picture is
+     * refused here and the caller says why. The till picker is the way out.
+     */
+    if (W * H > 16000000) return null;
     var k = picKit(W, H), g = k.g, text = k.text, font = k.font;
     var byKey = {}; cols.forEach(function (c) { byKey[c.k] = c; });
     /* HOW MANY DID NOTHING, counted here from the rows actually being drawn
@@ -7197,6 +7238,54 @@
       cellNum(byKey['days'], y, '', '', null, '#ffffff');
     }
     y += RH;
+
+    /*
+     * ===== AND EVERY AGENT, BY NAME =====
+     *
+     * The summary says a till moved 2.4m yesterday. The question that always
+     * came next was WHO, and the answer used to mean opening the CRDB screen
+     * and reading it off a phone. It is on the picture now: biggest first, the
+     * account beside the name because two agents can share a name, and the
+     * first-timers marked so the campaign can be read off the same sheet.
+     */
+    if (named.length) {
+      text('WHO THEY SERVED', M, y + 56, W - 2 * M - 800, 44, '#14213d', 'left', 800);
+      text('Every agent the bank\'s file shows each till serving on this day, biggest first.',
+           W - M, y + 56, 790, 28, '#555555', 'right', 600);
+      y += 110;
+      named.forEach(function (o) {
+        var list = o.dayAgents || [];
+        /* the till's own band: who holds it, and what the list below adds to */
+        g.fillStyle = '#14213d'; g.fillRect(M, y, W - 2 * M, ABAND);
+        text(String(o.pos) + (o.label ? '  \u00b7  ' + o.label : ''), M + 22, y + ABAND / 2 - 15,
+             (W - 2 * M) * 0.52, 36, '#ffffff', 'left', 800, 22);
+        text(o.bdoName || o.bdo || 'NOBODY', M + 22, y + ABAND / 2 + 24, (W - 2 * M) * 0.52, 26,
+             (o.bdoName || o.bdo) ? '#c9d3e6' : '#ffb4a8', 'left', 600, 18);
+        text(fmt(list.length) + ' agents' + (o.yNew ? '  \u00b7  ' + fmt(o.yNew) + ' new' : '') +
+             '  \u00b7  ' + fmt(o.yValue) + ' TZS',
+             W - M - 22, y + ABAND / 2, (W - 2 * M) * 0.44, 34, '#ffffff', 'right', 800, 20);
+        y += ABAND;
+        var colW = (W - 2 * M) / AGC;
+        var lines = Math.ceil(list.length / AGC);
+        list.forEach(function (ag, ix) {
+          /* down the first column, then the second - a list is read downwards */
+          var ci = Math.floor(ix / lines), ri = ix % lines;
+          var cx = M + ci * colW, cy = y + ri * AROW;
+          if (ri % 2) { g.fillStyle = '#f6f8fb'; g.fillRect(cx, cy, colW - 10, AROW); }
+          if (ag['new']) { g.fillStyle = '#dcf5d3'; g.fillRect(cx, cy, 10, AROW); }
+          var moneyW = 230;
+          text(String(ag.name || ag.acc), cx + 22, cy + AROW / 2 - 10, colW - moneyW - 50, 26,
+               '#14213d', 'left', 700, 16);
+          text(String(ag.acc) + (ag.vol ? '  \u00b7  ' + fmt(ag.vol) + (ag.vol === 1 ? ' txn' : ' txns') : '') +
+               (ag['new'] ? '  \u00b7  NEW' : ''),
+               cx + 22, cy + AROW / 2 + 15, colW - moneyW - 50, 20,
+               ag['new'] ? '#1d6b2f' : '#777777', 'left', 600, 14);
+          text(fmt(ag.value), cx + colW - 32, cy + AROW / 2, moneyW, 28, '#111111', 'right', 800, 16);
+        });
+        y += lines * AROW + APAD;
+      });
+    }
+
     var ky = y + FOOT / 2;
     text(day
       ? 'NEW is those of the day\'s agents who had not transacted at all this month before it. A till that moved nothing is in red; the share is of the WHOLE day, every till included.'
@@ -10453,7 +10542,7 @@
     if (n && n.getAttribute && n.getAttribute('data-change') === 'momxN') { state._momxMonths = Number(n.value) || 12; momxLoad(); return; }
     /* the Downloads window: one month for the tab, and the item picker */
     if (n && n.getAttribute && n.getAttribute('data-change') === 'dlMonth') {
-      state._dlMonth = n.value; state._dlCard = null; state._dlTills = null; dlPaint(); return;
+      state._dlMonth = n.value; state._dlCard = null; state._dlTills = null; state._dlTillsKey = ''; dlPaint(); return;
     }
     if (n && n.classList && n.classList.contains('dlCol')) {
       state._dlCols = dlCols();
@@ -10462,6 +10551,11 @@
     }
     /* the tills are held by the ones switched OFF, so a till that turns up in
      * tomorrow's file is on the picture rather than quietly missing from it */
+    if (n && n.getAttribute && n.getAttribute('data-change') === 'dlTillNames') {
+      state._dlTillNames = !!n.checked;
+      if (n.parentNode && n.parentNode.classList) n.parentNode.classList.toggle('on', n.checked);
+      return;
+    }
     if (n && n.classList && n.classList.contains('dlTillCol')) {
       if (!state._dlTillOff) state._dlTillOff = {};
       if (n.checked) delete state._dlTillOff[n.value]; else state._dlTillOff[n.value] = true;

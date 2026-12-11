@@ -5973,10 +5973,37 @@ try {
       foreach ($tills as $x) foreach ($tot as $k => $z) $tot[$k] += (int)$x[$k];
       $quiet = 0;
       foreach ($tills as $x) if (!(int)$x['mVol']) $quiet++;
+      /*
+       * EVERY AGENT THE TILL SERVED THAT DAY, BY NAME (v2.10).
+       *
+       * Asked for only when a screen is going to print them, because this is
+       * a row per agent per till and the summary above is a row per till: the
+       * month picture and the workbook have no use for it and should not be
+       * made to carry it down a phone line.
+       *
+       * Biggest first - a contribution report is read from the top - and each
+       * one says whether the day was his FIRST transaction of the month.
+       */
+      $wantAgents = (string)($_GET['agents'] ?? '') !== '' && (string)($_GET['agents'] ?? '') !== '0';
+      if ($wantAgents && $last !== '') {
+        $aq = $pdo->prepare('SELECT pos, acc, name, value, vol, new_month FROM crdb_daily
+                             WHERE day = ? ORDER BY pos, value DESC, name');
+        $aq->execute(array($last));
+        $byPos = array();
+        foreach ($aq->fetchAll() as $r) {
+          $byPos[(string)$r['pos']][] = array(
+            'acc' => (string)$r['acc'], 'name' => (string)$r['name'],
+            'value' => (int)$r['value'], 'vol' => (int)$r['vol'], 'new' => (int)$r['new_month'] === 1);
+        }
+        foreach ($tills as $ix => $x) {
+          $tills[$ix]['dayAgents'] = isset($byPos[$x['pos']]) ? $byPos[$x['pos']] : array();
+        }
+      }
       respond(array('month' => $month, 'monthName' => date('F Y', strtotime($month . '-01')),
                     'months' => $months, 'last' => $last,
                     'lastText' => $last !== '' ? date('j M Y', strtotime($last)) : '',
-                    'generated' => date('j M Y, H:i'), 'tills' => $tills, 'totals' => $tot, 'quiet' => $quiet));
+                    'generated' => date('j M Y, H:i'), 'tills' => $tills, 'totals' => $tot,
+                    'quiet' => $quiet, 'withAgents' => $wantAgents));
     }
 
     case 'crdb_erase': {

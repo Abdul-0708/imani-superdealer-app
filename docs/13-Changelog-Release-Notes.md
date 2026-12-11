@@ -5,6 +5,48 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.10.0 — 2026-12-11 · Who they served, by name, on the same picture
+
+The till contribution picture said a till moved 2.4m yesterday. The question that always came
+next was **who**, and answering it meant leaving the picture and reading the CRDB screen off a
+phone. The names are on the picture now.
+
+### WHO THEY SERVED
+- Under the summary, **a band per till** - its code, its label, who holds it, and what the list
+  below adds up to (*"6 agents · 4 new · 2,400,000 TZS"*) - then **every agent it served that
+  day**, biggest first.
+- Each agent carries his **name, account number, how many transactions** and **what he moved**.
+  The account is there because two agents can share a name.
+- **First-timers are marked NEW** and carry a green stripe down the left of the row, so the
+  campaign can be read off the same sheet.
+- **Three columns, read downwards**, so a till with thirty agents is still one screen rather than
+  a scroll.
+- A till that served nobody that day gets no band - only its red row in the summary above.
+
+### Kept high quality, and kept drawable
+- The picture is drawn at **2,460 px wide** with the same large type as before: agent names at
+  26 px, accounts at 20 px. Nothing was shrunk to make room.
+- **A day too big is refused, not drawn blank.** iOS Safari silently returns an EMPTY canvas
+  above about 16.7 million pixels - the worst thing this could do is hand the office a blank PNG.
+  The picture is refused above a safe budget with a message naming the count and the two ways
+  out: *"Too many for one picture: 4,002 agents across 3 tills. Pick fewer tills, or turn the
+  agent list off."*
+- **A tick to turn the list off**, for when the summary alone is wanted.
+
+### Not sent unless it is printed
+`till_report` returns the names only for `&agents=1`. A row per agent is not a row per till, and
+the month picture and the Excel have no use for them - they should not be pulled down a phone
+line on mobile data for a screen that will not print them. The month picture is untouched.
+
+Server: `till_report` gains the optional per-till `dayAgents`. No schema change. CI asserts the
+names come back when asked and **stay absent when not**; the picture harness checks the section,
+the NEW marks, the txn singular/plural, and that an impossible day is refused rather than blank -
+67 assertions.
+
+APP_VERSION 2.10.0, assets v131.
+
+---
+
 ## v2.9.1 — 2026-12-11 · And how many of them were new
 
 v2.9.0's till contribution picture said how many agents each till served on the day. It did not
