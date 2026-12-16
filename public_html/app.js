@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.11.1';
+  var APP_VERSION = '2.11.2';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -287,9 +287,12 @@
     'visits since you started': 'ziara tangu ulipoanza',
     'Still to visit': 'Waliobaki kutembelewa',
     'Tick visit': 'Weka ziara',
+    'Undo this tick': 'Ondoa alama hii',
+    'Visit removed': 'Ziara imeondolewa',
+    'Tick a visit here as you make it - it counts the same as the agent list, and you can undo your own tick for 6 hours':
+      'Weka ziara hapa unapoifanya - inahesabika sawa na kwenye orodha ya mawakala, na unaweza kuiondoa yako ndani ya saa 6',
+    'Not served': 'Hajahudumiwa',
     'Visit recorded': 'Ziara imeandikwa',
-    'Tick a visit here as you make it - it counts exactly the same as the agent list':
-      'Weka ziara hapa unapoifanya - inahesabika sawasawa na kwenye orodha ya mawakala',
     'not in your branches': 'si wa matawi yako',
     'not yet': 'bado',
     'the office file': 'faili la ofisi',
@@ -6201,15 +6204,68 @@
     v.innerHTML = '<h1 class="page-title">' + t('My Visits') + '</h1>' +
       '<p class="page-sub">' + t('Every agent you have visited, and the ones still to go. A visit you tick is yours: an office file can add to this, never take it off.') + '</p>' +
       '<div id="mvBox"><div class="note">' + t('Loading') + '...</div></div>';
+    /* a fresh arrival sorts the list afresh - see mvKeepOrder */
+    state._mvOrder = null;
     myVisitsLoad();
   }
-  function myVisitsLoad() {
+  /*
+   * THE LIST DOES NOT REARRANGE ITSELF UNDER HIS THUMB (v2.11.2).
+   *
+   * The server hands the agents back visited-first, newest at the top. That is
+   * the right order for a record and the wrong one for a man working down a
+   * list: he ticks the ninth row, it jumps to the first, and everything he has
+   * not done yet shifts up a line - so the next row he reaches for is not the
+   * row he was looking at.
+   *
+   * So the order of the FIRST load is kept for as long as he stays on the
+   * page. Agents the server did not have then go on the end. Leaving the page,
+   * or changing month, sorts it afresh.
+   */
+  function mvKeepOrder(d) {
+    var rows = d.agents || [];
+    var key = (d.bdo || '') + '|' + (d.month || '');
+    if (state._mvOrder && state._mvOrderKey === key) {
+      var ix = {}, n = state._mvOrder.length;
+      state._mvOrder.forEach(function (id, i) { ix[id] = i; });
+      var pos = {};
+      rows.forEach(function (a, i) { pos[a.id] = ix[a.id] == null ? n + i : ix[a.id]; });
+      rows.sort(function (a, b) { return pos[a.id] - pos[b.id]; });
+    }
+    state._mvOrderKey = key;
+    state._mvOrder = rows.map(function (a) { return a.id; });
+  }
+  /* Where he is reading: the window, and the table's own scroller (.tablewrap
+   * caps at 60vh, so on a desktop the list he is working down scrolls inside
+   * the box, not with the page). Both have to come back or a tick throws him
+   * back to the top of a list of forty. */
+  function mvPlace() {
+    var box = elById('mvBox');
+    var w = box ? box.querySelector('.tablewrap') : null;
+    var sb = elById('mvSearch');
+    return { y: window.pageYOffset || 0, t: w ? w.scrollTop : 0, q: sb ? sb.value : '' };
+  }
+  function mvRestore(p) {
+    if (!p) return;
+    /* He narrowed the list to find the man; redrawing must not hand him back
+     * all forty. The box is new markup, so put his words back and let the
+     * filter run again on its own listener. */
+    var sb = elById('mvSearch');
+    if (sb && p.q) { sb.value = p.q; sb.dispatchEvent(new Event('input')); }
+    var box = elById('mvBox');
+    var w = box ? box.querySelector('.tablewrap') : null;
+    if (w) w.scrollTop = p.t;
+    window.scrollTo(0, p.y);
+  }
+  function myVisitsLoad(keepPlace) {
+    var place = keepPlace ? mvPlace() : null;
     api('my_visits', { qs: state._mvMonth ? '&month=' + encodeURIComponent(state._mvMonth) : '' })
       .then(function (d) {
+        mvKeepOrder(d);
         state._mv = d; state._mvMonth = d.month;
         var box = elById('mvBox'); if (!box) return;
         box.innerHTML = myVisitsHtml(d);
         myVisitsRewire();
+        mvRestore(place);
       }, function (e) { var b = elById('mvBox'); if (b) b.innerHTML = errBox(e); });
   }
   function myVisitsRewire() {
@@ -6252,7 +6308,7 @@
     api('kpi_mark', { body: { agentId: Number(id), kpi: 'visit' } })
       .then(function () {
         toast(t('Visit recorded') + ' - ' + esc(name), 'ok');
-        myVisitsLoad();
+        myVisitsLoad(true);
       })
       .catch(function (e) {
         toast(e.message, 'err');
@@ -6261,7 +6317,26 @@
          * of date and the truth is one read away. A dead connection answers
          * nothing, and redrawing then would throw away a list he can still
          * work from. */
-        if (e.data) myVisitsLoad();
+        if (e.data) myVisitsLoad(true);
+      });
+  }
+  /*
+   * AND TAKING ONE BACK. The wrong row gets tapped; a man who cannot correct
+   * it either carries a visit he never made or goes to his OM about a
+   * thirty-second mistake. The same endpoint the agent list's cross uses, so
+   * the rules are the server's: his own live tick, inside the six-hour
+   * window, not flagged. The cross is only drawn where the server has already
+   * said yes (canUndo), so it never offers what it cannot do.
+   */
+  function mvUnmark(id, name) {
+    api('kpi_unmark', { body: { agentId: Number(id), kpi: 'visit' } })
+      .then(function () {
+        toast(t('Visit removed') + ' - ' + esc(name), 'ok');
+        myVisitsLoad(true);
+      })
+      .catch(function (e) {
+        toast(e.message, 'err');
+        if (e.data) myVisitsLoad(true);
       });
   }
   function myVisitsHtml(d) {
@@ -6308,9 +6383,11 @@
     var off = rows.filter(function (a) { return a.visited && !a.inRound; }).length;
     if (off) notes.push(fmt(off) + ' ' + t('of these are outside your branches, so they do not count towards your target'));
     /* Two doors to one record is only reassuring if the page says so - an
-     * officer who thinks this tick is a different tick will go and do it twice. */
-    if (d.canMark && rows.length > nDone) {
-      notes.push(t('Tick a visit here as you make it - it counts exactly the same as the agent list'));
+     * officer who thinks this tick is a different tick will go and do it
+     * twice. And a cross that is there in the morning and gone by evening
+     * needs its rule said once, where he can read it, rather than discovered. */
+    if (d.canMark) {
+      notes.push(t('Tick a visit here as you make it - it counts the same as the agent list, and you can undo your own tick for 6 hours'));
     }
 
     var body = list.map(function (a) {
@@ -6324,12 +6401,37 @@
         : (a.src === 'bdo'
             ? (a.mine ? '<b>' + t('You') + '</b>' : esc(a.by))
             : '<span class="note">' + t('the office file') + (a.file ? ' \u00b7 ' + esc(a.file) : '') + '</span>');
+      /*
+       * WHAT HE IS WALKING INTO (v2.11.2). Whether the agent is still
+       * transacting, and whether anybody has served him this month, decide
+       * what the visit is FOR - and both were a tab away, on a screen he had
+       * to leave this list to reach.
+       *
+       * A BLANK IS NOT DORMANT (v1.95): the file simply never carried a cell
+       * for him, and calling that INACTIVE sent officers to wake a man nobody
+       * said was asleep. Red is kept for the agent who really has stopped;
+       * 'not served' is work outstanding, not an alarm, so it stays quiet -
+       * on a page whose one action is the tick, a wall of red would bury it.
+       */
+      var act = a.act === 'ACTIVE' ? '<span class="pill ok">' + t('Active') + '</span>'
+              : a.act === 'INACTIVE' ? '<span class="pill bad">' + t('Inactive') + '</span>'
+              : '<span class="pill dim">' + t('No status') + '</span>';
+      var srv = a.served ? '<span class="pill ok">' + t('Served') + '</span>'
+                         : '<span class="pill dim">' + t('Not served') + '</span>';
+      var undo = a.canUndo
+        ? '<button class="kchip-x" data-action="mvUnmark" data-id="' + a.id +
+          '" data-name="' + esc(a.name || a.acc) + '" title="' + esc(t('Undo this tick')) +
+          '" aria-label="' + esc(t('Undo this tick')) + '">&times;</button>'
+        : '';
       return '<tr data-s="' + esc(key) + '">' +
-        '<td><b>' + esc(a.name || a.acc) + '</b><div class="note">' + esc(a.acc) +
-          (a.inRound ? '' : ' \u00b7 <span class="pill">' + t('not in your branches') + '</span>') + '</div></td>' +
+        '<td><b>' + esc(a.name || a.acc) + '</b><div class="note">' + esc(a.acc) + '</div>' +
+          '<div class="kchips" style="margin-top:4px">' +
+            (a.inRound ? '' : '<span class="pill">' + t('not in your branches') + '</span>') +
+            act + srv + '</div></td>' +
         '<td>' + esc(a.branch || '-') + '</td>' +
         '<td>' + (a.visited
-          ? '<span class="pill good">' + svg('check') + ' ' + esc(mvWhen(a.at) || t('done')) + '</span>'
+          ? '<span class="pill ok" style="white-space:nowrap">' + svg('check') + ' ' +
+            esc(mvWhen(a.at) || t('done')) + undo + '</span>'
           /* HE IS STANDING AT THE SHOP. The page that tells him twelve are
            * left is the page the thirteenth should come off, so the row he is
            * already looking at carries the tick. Where he may not mark - an OM
@@ -10099,7 +10201,7 @@
   /* ---------------- events ---------------- */
   /* Buttons that fire a request show their own spinner until the network
    * settles, so nobody taps twice wondering whether it registered. */
-  var NO_SPIN = { mvFilter: 1, tab: 1, closeModal: 1, toggleTheme: 1, themePick: 1, palSet: 1, toggleLang: 1,
+  var NO_SPIN = { mvFilter: 1, mvUnmark: 1, tab: 1, closeModal: 1, toggleTheme: 1, themePick: 1, palSet: 1, toggleLang: 1,
                   togglePw: 1, backToLogin: 1, agentClear: 1, flClear: 1,
                   baseBand: 1, kpiMark: 1, reveal: 1, dlTab: 1, dlMode: 1,
                   dlTillWhen: 1, dlTillAll: 1, dlTill: 1 };
@@ -10318,6 +10420,9 @@
       });
       return;
     }
+    /* No arming on the cross: it IS the correction, and a confirm on the
+     * undo of a confirm is a door with two locks on the way out. */
+    if (a === 'mvUnmark') { mvUnmark(node.getAttribute('data-id'), node.getAttribute('data-name')); return; }
     if (a === 'kpiUnmark') { kpiUnmark(node.getAttribute('data-id'), node.getAttribute('data-kpi'), node); return; }
     if (a === 'locConfirm') {
       var lv2 = elById('locInput').value.trim();
@@ -10803,7 +10908,7 @@
     /* the tills are held by the ones switched OFF, so a till that turns up in
      * tomorrow's file is on the picture rather than quietly missing from it */
     if (n && n.getAttribute && n.getAttribute('data-change') === 'mvMonth') {
-      state._mvMonth = n.value; state._mv = null; myVisitsLoad(); return;
+      state._mvMonth = n.value; state._mv = null; state._mvOrder = null; myVisitsLoad(); return;
     }
     if (n && n.getAttribute && n.getAttribute('data-change') === 'dlTillNames') {
       state._dlTillNames = !!n.checked;

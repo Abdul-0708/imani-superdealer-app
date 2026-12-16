@@ -5,6 +5,66 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.11.2 — 2026-12-16 · The list stays where he left it
+
+He ticked a visit and the list threw him back to the top. Four things, all from the same
+afternoon's use of yesterday's release.
+
+### The list does not rearrange itself under his thumb
+The server hands the agents back visited-first, newest at the top — the right order for a
+*record* and the wrong one for a man working down a list. He ticks the ninth row, it jumps to
+the first, everything he has not done yet shifts up a line, and the next row he reaches for is
+not the row he was looking at.
+
+- The order of the **first load is kept** for as long as he stays on the page. A tick turns the
+  row green where it stands. Agents the server did not have then go on the end.
+- Leaving the page, or changing month, sorts it afresh — it is a record again.
+- **His place comes back too**: the window's scroll *and* the table's own (`.tablewrap` caps at
+  60vh, so on a desktop the list scrolls inside the box, not with the page). Both, or a tick
+  still throws him to the top of a list of forty.
+- **And his search.** He narrowed the list to find one man; redrawing must not hand him back all
+  forty.
+
+### Undo, for the row he tapped by mistake
+- A **×** on his own ticks, the same cross the agent list has always used. No arming on it: it
+  *is* the correction, and a confirm on the undo of a confirm is a door with two locks on the
+  way out.
+- The cross is drawn only where the server has already said yes (`canUndo`), computed by the
+  same ladder `kpi_unmark` enforces: his own live tick, inside the **six-hour** correction
+  window, not flagged, his own page, the open month. **The age is worked out in SQL**, like the
+  server's own check, so a phone with a wrong clock cannot put a cross on a mark the server is
+  about to refuse. A file's credit, or a colleague's, is not his to undo — the row says whose it
+  is.
+- The page says the rule once, in a line, rather than leaving him to discover that a cross
+  present in the morning is gone by evening.
+
+### What he is walking into
+Each row now carries the agent's **activeness** and whether anybody has **served** him this
+month — the two facts that decide what the visit is *for*, and both were a tab away on a screen
+he had to leave this list to reach.
+
+- A blank is **No status**, not Inactive (v1.95): the file never carried a cell for him, and
+  calling that dormant sent officers to wake a man nobody said was asleep.
+- Red is kept for the agent who really has stopped. *Not served* is work outstanding, not an
+  alarm, so it stays quiet — on a page whose one action is the tick, a wall of red would bury
+  it.
+
+### A tick that was never green
+The visited pill was `class="pill good"` — and no stylesheet has ever defined `.pill.good`. Since
+v2.11.0 the tick has rendered grey on a page whose whole subject is that his visits are his.
+It is `pill ok` now, and the date and its cross no longer break across two lines when the column
+is squeezed.
+
+### Checked
+CI drives the new ground against a real MySQL: the row reads `"act":"INACTIVE"` and
+`"served":false` before the visit; the fresh tick comes back `"canUndo":true`; `kpi_unmark`
+empties the ledger row and the scored figure falls back to 0; and once the office has served him
+the same row reads `"served":true`. In the browser, ticking the seventh row of eight leaves it
+the seventh row — with the server's own order, it would have been the first — and the window
+scroll, the table scroll and the search box all survive it.
+
+---
+
 ## v2.11.1 — 2026-12-16 · Tick it where you see it
 
 My Visits told the officer which agents were still to go, and then sent him to another screen to

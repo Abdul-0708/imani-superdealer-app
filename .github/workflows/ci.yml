@@ -186,8 +186,8 @@ jobs:
           # A real field officer, signed in as himself: the page offers the
           # tick, the tick lands in the ledger, and the SCORED figure he is
           # paid on moves with it.
-          $MYQ -e "INSERT INTO agents (acc,name,branch,station) \
-                   VALUES ('CI-VIS-3','VISIT AGENT THREE','CI-JOHN','ARUSHA');"
+          $MYQ -e "INSERT INTO agents (acc,name,branch,station,act_current) \
+                   VALUES ('CI-VIS-3','VISIT AGENT THREE','CI-JOHN','ARUSHA','INACTIVE');"
           $MYQ -e "INSERT INTO bdo_branches (bdo,branch) VALUES ('john','CI-JOHN');"
           curl -sf -c /tmp/jj -H "Content-Type: application/json" -H "X-Requested-With: imani" \
             -d '{"username":"john","password":"imani123"}' \
@@ -200,6 +200,10 @@ jobs:
           grep -q '"canMark":true' /tmp/mv1.json
           grep -q '"done":0' /tmp/mv1.json
           grep -q '"VISIT AGENT THREE"' /tmp/mv1.json
+          # what he is walking into, on the row: still transacting or not, and
+          # whether anybody has served him this month (v2.11.2)
+          grep -q '"act":"INACTIVE"' /tmp/mv1.json
+          grep -q '"served":false' /tmp/mv1.json
           AID=$($MYQ -N -e "SELECT id FROM agents WHERE acc='CI-VIS-3';")
           curl -sf -b /tmp/jj -H "Content-Type: application/json" -H "X-Requested-With: imani" \
             -d '{"agentId":'"$AID"',"kpi":"visit"}' \
@@ -220,6 +224,24 @@ jobs:
             -d '{"agentId":'"$AID"',"kpi":"visit"}' \
             "http://127.0.0.1:8080/api.php?action=kpi_mark" | grep -q 'Already done by john'
           echo "a BDO ticks a visit from My Visits, once"
+
+          # ---------- AND TAKES IT BACK IF HE TAPPED THE WRONG ROW (v2.11.2) ----------
+          # The cross is only drawn where the server will honour it, so the
+          # page asks the server: his own live tick, inside the six-hour window.
+          grep -q '"canUndo":true' /tmp/mv2.json
+          curl -sf -b /tmp/jj -H "Content-Type: application/json" -H "X-Requested-With: imani" \
+            -d '{"agentId":'"$AID"',"kpi":"visit"}' \
+            "http://127.0.0.1:8080/api.php?action=kpi_unmark" | grep -q '"ok":true'
+          $MYQ -N -e "SELECT COUNT(*) FROM agent_month_kpi \
+                      WHERE month='$MM' AND agent_id=$AID AND kpi='visit';" | grep -qx 0
+          curl -sf -b /tmp/jj "http://127.0.0.1:8080/api.php?action=my_visits" > /tmp/mv3.json
+          grep -q '"done":0' /tmp/mv3.json
+          grep -q '"visited":false' /tmp/mv3.json
+          # and once the office has served him, the row says so
+          $MYQ -e "INSERT INTO agent_month_kpi (month,agent_id,kpi,bdo,source) \
+                   VALUES ('$MM',$AID,'served','john','bdo');"
+          curl -sf -b /tmp/jj "http://127.0.0.1:8080/api.php?action=my_visits" | grep -q '"served":true'
+          echo "an undone tick is gone, and the row reads his status"
 
           # ---------- THE OFFICE'S OWN COPY (v2.7) ----------
           # A BACKUP NOBODY HAS RESTORED IS NOT A BACKUP, so this does not

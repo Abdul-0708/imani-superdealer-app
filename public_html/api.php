@@ -2172,19 +2172,61 @@ try {
       $inRound = array_flip($ids);
       $all = array_values(array_unique(array_merge($ids, $own)));
 
+      $cfg = kpi_config($month);
+      $scored = !(isset($cfg['kpis']['visits']) && empty($cfg['kpis']['visits']['on']));
+      /*
+       * MAY HE TICK A VISIT STRAIGHT OFF THIS PAGE? (v2.11.1)
+       *
+       * Four conditions, and each one is a wrong number waiting to happen if
+       * it is skipped:
+       *   - his OWN record. An OM reading an officer's page is reading it;
+       *     ticking on his behalf is an award, and an award goes through the
+       *     OM's own screen where it is recorded as his decision.
+       *   - the OPEN month. kpi_mark always writes to the open month, so a
+       *     button offered while he is looking back at November would quietly
+       *     tick December - the one thing a page about trust must not do.
+       *   - the month is not CLOSED (belt and braces: a closed month is never
+       *     the open one, but the page says 'nothing here can change now' and
+       *     the button must agree with it).
+       *   - visits are being MEASURED this month, which is the same test
+       *     kpi_marks_active() applies, so the chip can never offer what the
+       *     server is about to refuse.
+       */
+      $canMark = ($bdo === $u['username'] && $month === open_month()
+                  && month_status($month) !== 'CLOSED' && $scored
+                  && (is_manager($u) || can($u, 'mybase', 'e')));
+
       $rows = array();
       if (count($all)) {
         $in = implode(',', array_fill(0, count($all), '?'));
+        /*
+         * WHAT HE NEEDS TO KNOW BEFORE HE GOES. Whether the agent is still
+         * transacting and whether anyone has served him this month decide what
+         * the visit is FOR - and both were a tab away, on a screen he had to
+         * leave this list to reach.
+         *
+         * The age of the tick is worked out in SQL, like kpi_unmark's own
+         * check, so the phone's clock can never put an undo button on a mark
+         * the server is about to refuse.
+         */
         $q = db()->prepare("SELECT a.id, a.acc, a.name, a.phone, a.branch, a.physical_location,
+                                   a.act_current,
                                    k.bdo vbdo, k.source vsrc, k.at vat, k.proof vproof, k.proof_note vnote,
-                                   up.label vlabel
+                                   TIMESTAMPDIFF(SECOND, k.at, NOW()) vage,
+                                   up.label vlabel, f.id vflag,
+                                   s.bdo sbdo, s.source ssrc
                             FROM agents a
                             LEFT JOIN agent_month_kpi k
                               ON k.agent_id = a.id AND k.month = ? AND k.kpi = 'visit'
+                            LEFT JOIN agent_month_kpi s
+                              ON s.agent_id = a.id AND s.month = ? AND s.kpi = 'served'
                             LEFT JOIN uploads up ON up.id = k.upload_id
+                            LEFT JOIN flags f
+                              ON f.month = k.month AND f.agent_id = k.agent_id
+                             AND f.kpi = 'visit' AND f.bdo = k.bdo
                             WHERE a.id IN ($in)
                             ORDER BY (k.at IS NULL), k.at DESC, a.name");
-        $q->execute(array_merge(array($month), $all));
+        $q->execute(array_merge(array($month, $month), $all));
         foreach ($q->fetchAll() as $r) {
           $aid = (int)$r['id'];
           $rows[] = array(
@@ -2196,6 +2238,23 @@ try {
             'by' => (string)($r['vbdo'] ?? ''), 'src' => (string)($r['vsrc'] ?? ''),
             'at' => (string)($r['vat'] ?? ''), 'file' => (string)($r['vlabel'] ?? ''),
             'inRound' => isset($inRound[$aid]),
+            /* ACTIVE / INACTIVE / '' - and a blank is NOT dormant (v1.95): the
+             * file simply never carried a cell for him. */
+            'act' => strtoupper((string)$r['act_current']),
+            'served' => $r['sbdo'] !== null,
+            'servedBy' => (string)($r['sbdo'] ?? ''),
+            'servedSrc' => (string)($r['ssrc'] ?? ''),
+            /*
+             * CAN HE TAKE THIS ONE BACK? The same ladder kpi_unmark enforces,
+             * asked here so the cross only ever appears where the server will
+             * honour it: his own live tick, inside the six-hour correction
+             * window, not flagged, on his own page in the open month. A mark a
+             * FILE made, or a colleague's, is not his to undo - that is the OM's
+             * to rule on, and the row says who it belongs to.
+             */
+            'canUndo' => $canMark && $r['vbdo'] !== null && (string)$r['vsrc'] === 'bdo'
+                         && (string)$r['vbdo'] === $bdo && $r['vflag'] === null
+                         && (int)$r['vage'] <= 6 * 3600,
           );
         }
       }
@@ -2229,36 +2288,11 @@ try {
       $tq = db()->prepare('SELECT visits_target FROM bdo_targets WHERE month = ? AND bdo = ?');
       $tq->execute(array($month, $bdo));
       if ($t = $tq->fetch()) $target = (int)$t['visits_target'];
-      $cfg = kpi_config($month);
-      $scored = !(isset($cfg['kpis']['visits']) && empty($cfg['kpis']['visits']['on']));
-
       /* what he has done since he started, so the page is a record and not
        * only this month's tally */
       $lq = db()->prepare("SELECT COUNT(*) n FROM agent_month_kpi WHERE bdo = ? AND kpi = 'visit'");
       $lq->execute(array($bdo));
       $lifetime = (int)$lq->fetch()['n'];
-
-      /*
-       * MAY HE TICK A VISIT STRAIGHT OFF THIS PAGE? (v2.11.1)
-       *
-       * Four conditions, and each one is a wrong number waiting to happen if
-       * it is skipped:
-       *   - his OWN record. An OM reading an officer's page is reading it;
-       *     ticking on his behalf is an award, and an award goes through the
-       *     OM's own screen where it is recorded as his decision.
-       *   - the OPEN month. kpi_mark always writes to the open month, so a
-       *     button offered while he is looking back at November would quietly
-       *     tick December - the one thing a page about trust must not do.
-       *   - the month is not CLOSED (belt and braces: a closed month is never
-       *     the open one, but the page says 'nothing here can change now' and
-       *     the button must agree with it).
-       *   - visits are being MEASURED this month, which is the same test
-       *     kpi_marks_active() applies, so the chip can never offer what the
-       *     server is about to refuse.
-       */
-      $canMark = ($bdo === $u['username'] && $month === open_month()
-                  && month_status($month) !== 'CLOSED' && $scored
-                  && (is_manager($u) || can($u, 'mybase', 'e')));
 
       respond(array(
         'bdo' => $bdo, 'month' => $month, 'months' => $months,
