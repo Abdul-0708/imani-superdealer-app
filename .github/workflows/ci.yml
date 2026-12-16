@@ -166,10 +166,14 @@ jobs:
           # the file's OWN visit credit is still the files' business to judge
           $MYQ -N -e "SELECT COUNT(*) FROM agent_month_kpi k JOIN agents a ON a.id=k.agent_id \
                       WHERE k.month='$MM' AND k.kpi='visit' AND a.acc='CI-VIS-2';" | grep -qx 1
-          echo "a ticked visit survives the performance file"
+          # and he is not accused of inventing it either: a flag built on the
+          # same absence would hold his score back just the same
+          $MYQ -N -e "SELECT COUNT(*) FROM flags WHERE month='$MM' AND kpi='visit' AND bdo='ci_bdo2';" | grep -qx 0
+          echo "a ticked visit survives the performance file, unflagged"
 
           # ---------- AND HE CAN SEE IT (v2.11) ----------
           curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=my_visits&bdo=ci_bdo2&month=$MM" > /tmp/mv.json
+          cat /tmp/mv.json
           grep -q '"done":1' /tmp/mv.json
           grep -q '"BANK AGENT ONE"' /tmp/mv.json
           grep -q '"src":"bdo"' /tmp/mv.json

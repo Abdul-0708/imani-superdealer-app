@@ -3166,7 +3166,7 @@ try {
        * BDO genuinely woke in week 1 may have gone dormant again by week 4, and
        * that later relapse is not a false claim. */
       if (!$priorityMode) {
-        $rq2 = db()->prepare("SELECT k.agent_id, k.bdo, k.kpi, a.acc,
+        $rq2 = db()->prepare("SELECT k.agent_id, k.bdo, k.kpi, k.source, a.acc,
                                      EXISTS(SELECT 1 FROM service_history s
                                             WHERE s.agent_id = k.agent_id AND s.month = k.month
                                               AND s.source <> 'bdo'
@@ -3271,6 +3271,22 @@ try {
           /* And nobody is accused of inventing a serve the BANK's own daily
            * file shows: that is better evidence than this week's Excel. */
           if ($kk === 'served' && isset($bankServed[$aid])) continue;
+          /*
+           * AND NOBODY IS ACCUSED OF INVENTING A VISIT (v2.11).
+           *
+           * The sweep above no longer takes a ticked visit off him, on the
+           * grounds that a file which does not carry the visit is not evidence
+           * the visit never happened. A flag is an ACCUSATION built on exactly
+           * that absence, so leaving it would say the same thing twice over:
+           * the tick stands, but he must answer for every one of it all month,
+           * and his scored figure waits on the OM regardless - which is the
+           * number dropping after an upload all over again.
+           *
+           * The office is not left blind. The upload result says how many
+           * stood (visitKept), and My Visits names every one with where it
+           * came from, for the officer and for an OM reading his record.
+           */
+          if ($kk === 'visit' && (string)$c['source'] === 'bdo') continue;
           if (!(int)$c['in_file']) {
             $insFlag->execute(array($month, $aid, $who, $kk,
               'Marked ' . strtoupper($kk) . ' by ' . $who .

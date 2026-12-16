@@ -21,7 +21,13 @@ the visit never happened — it is evidence the paperwork does not carry it.
   it. Only visits change.
 - A visit an **earlier file** credited is still the files' own business and is still cleared —
   otherwise a correction could never take back a credit a wrong file handed out.
-- The upload result now reports `visitKept`, so the OM sees how many it left alone.
+- **No flag either.** A flag is an accusation built on exactly that absence. Leaving it would
+  have said the same thing twice: the tick stands, but he answers for every one of them all
+  month and his *scored* figure waits on the OM regardless — which is the number dropping after
+  an upload all over again. A visit an officer ticked is no longer questioned by a file that
+  does not carry visits.
+- The upload result now reports `visitKept`, so the OM sees how many it left alone; My Visits
+  names each one with where it came from, and an OM can open any officer's record.
 - Adding was never the problem: the upload has always used `INSERT IGNORE`, so a file naming a
   visit he had already ticked has never double-counted it.
 
