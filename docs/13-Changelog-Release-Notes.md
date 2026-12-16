@@ -5,6 +5,26 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.11.3 — 2026-12-16 · Ring before you walk
+
+Each row on **My Visits** now carries the agent's phone number as a tap-to-call chip.
+
+- A `tel:` link, so reaching him is one tap instead of a trip to another screen with a pen. A
+  chip, not a line of small print, because a thumb in the field needs a target it can actually
+  hit — 107 × 26 px against the 12 px note it would otherwise have been.
+- **'no phone' is said out loud.** A blank space reads as the app not showing the number; the
+  words say nobody ever wrote one down, and that is something he can go and fix.
+- The number stays on one line when the column is squeezed, and the **Tick visit** button is
+  still inside a 375 px screen with no sideways scrolling — the primary action does not move off
+  the edge to make room for the number.
+- **Searchable by number**: the box now reads *name, account, phone, branch* and matches on all
+  four. Typing the last four digits finds the man.
+
+No server change — `my_visits` has always carried `phone`; it was simply never drawn. CI now
+asserts it arrives.
+
+---
+
 ## v2.11.2 — 2026-12-16 · The list stays where he left it
 
 He ticked a visit and the list threw him back to the top. Four things, all from the same

@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.11.2';
+  var APP_VERSION = '2.11.3';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -287,6 +287,9 @@
     'visits since you started': 'ziara tangu ulipoanza',
     'Still to visit': 'Waliobaki kutembelewa',
     'Tick visit': 'Weka ziara',
+    'no phone': 'hakuna namba',
+    'Call': 'Piga simu',
+    'name, account, phone, branch': 'jina, akaunti, namba, tawi',
     'Undo this tick': 'Ondoa alama hii',
     'Visit removed': 'Ziara imeondolewa',
     'Tick a visit here as you make it - it counts the same as the agent list, and you can undo your own tick for 6 hours':
@@ -302,7 +305,6 @@
       'kati ya hizi ziko nje ya matawi yako, hivyo hazihesabiki kwenye lengo lako',
     'You': 'Wewe',
     'By': 'Na nani',
-    'name, account, branch': 'jina, akaunti, tawi',
     'No visits recorded for this month yet.': 'Hakuna ziara iliyorekodiwa mwezi huu bado.',
     'Every agent in your branches has been visited.': 'Kila wakala wa matawi yako ametembelewa.',
     'No agents in your branches yet. Ask your OM to assign you a branch.':
@@ -6391,8 +6393,8 @@
     }
 
     var body = list.map(function (a) {
-      var key = ((a.name || '') + ' ' + (a.acc || '') + ' ' + (a.branch || '') + ' ' +
-                 (a.location || '') + ' ' + (a.by || '')).toLowerCase();
+      var key = ((a.name || '') + ' ' + (a.acc || '') + ' ' + (a.phone || '') + ' ' +
+                 (a.branch || '') + ' ' + (a.location || '') + ' ' + (a.by || '')).toLowerCase();
       /* WHERE IT CAME FROM, not who it is credited to. A visit the FILE gave
        * him is the file's, even though it scores for him: telling him "You"
        * for a tick he never made is how he ends up defending work he cannot
@@ -6423,11 +6425,19 @@
           '" data-name="' + esc(a.name || a.acc) + '" title="' + esc(t('Undo this tick')) +
           '" aria-label="' + esc(t('Undo this tick')) + '">&times;</button>'
         : '';
+      /* RING BEFORE YOU WALK. One tap calls him, instead of a trip to another
+       * screen with a pen. 'no phone' is said out loud, because a blank space
+       * reads as the app not showing the number rather than as nobody ever
+       * having written it down - and the second is something he can fix. */
+      var tel = a.phone
+        ? '<a class="pill fire" style="white-space:nowrap" href="tel:' + esc(a.phone) + '" title="' + esc(t('Call')) + ' ' +
+          esc(a.name || a.acc) + '">' + svg('phone') + ' ' + esc(a.phone) + '</a>'
+        : '<span class="pill dim">' + t('no phone') + '</span>';
       return '<tr data-s="' + esc(key) + '">' +
         '<td><b>' + esc(a.name || a.acc) + '</b><div class="note">' + esc(a.acc) + '</div>' +
           '<div class="kchips" style="margin-top:4px">' +
             (a.inRound ? '' : '<span class="pill">' + t('not in your branches') + '</span>') +
-            act + srv + '</div></td>' +
+            tel + act + srv + '</div></td>' +
         '<td>' + esc(a.branch || '-') + '</td>' +
         '<td>' + (a.visited
           ? '<span class="pill ok" style="white-space:nowrap">' + svg('check') + ' ' +
@@ -6455,7 +6465,7 @@
       '<div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">' +
         '<div class="field"><label>' + t('Month') + '</label><select id="mvMonth" data-change="mvMonth">' + months + '</select></div>' +
         '<div class="field" style="flex:1;min-width:180px"><label>' + t('Search') + '</label>' +
-          '<input id="mvSearch" placeholder="' + t('name, account, branch') + '"></div>' +
+          '<input id="mvSearch" placeholder="' + t('name, account, phone, branch') + '"></div>' +
       '</div>' +
       '<div class="tiles">' + head + '</div>' +
       (notes.length ? '<p class="note">' + notes.join(' \u00b7 ') + '</p>' : '') +

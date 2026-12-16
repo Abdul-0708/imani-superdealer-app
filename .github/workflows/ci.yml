@@ -186,8 +186,8 @@ jobs:
           # A real field officer, signed in as himself: the page offers the
           # tick, the tick lands in the ledger, and the SCORED figure he is
           # paid on moves with it.
-          $MYQ -e "INSERT INTO agents (acc,name,branch,station,act_current) \
-                   VALUES ('CI-VIS-3','VISIT AGENT THREE','CI-JOHN','ARUSHA','INACTIVE');"
+          $MYQ -e "INSERT INTO agents (acc,name,phone,branch,station,act_current) \
+                   VALUES ('CI-VIS-3','VISIT AGENT THREE','0712000333','CI-JOHN','ARUSHA','INACTIVE');"
           $MYQ -e "INSERT INTO bdo_branches (bdo,branch) VALUES ('john','CI-JOHN');"
           curl -sf -c /tmp/jj -H "Content-Type: application/json" -H "X-Requested-With: imani" \
             -d '{"username":"john","password":"imani123"}' \
@@ -204,6 +204,8 @@ jobs:
           # whether anybody has served him this month (v2.11.2)
           grep -q '"act":"INACTIVE"' /tmp/mv1.json
           grep -q '"served":false' /tmp/mv1.json
+          # and the number to ring before he walks (v2.11.3)
+          grep -q '"phone":"0712000333"' /tmp/mv1.json
           AID=$($MYQ -N -e "SELECT id FROM agents WHERE acc='CI-VIS-3';")
           curl -sf -b /tmp/jj -H "Content-Type: application/json" -H "X-Requested-With: imani" \
             -d '{"agentId":'"$AID"',"kpi":"visit"}' \
