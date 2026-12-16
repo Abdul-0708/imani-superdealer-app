@@ -857,30 +857,9 @@ try {
        * An officer who holds NO branch keeps the old composition - otherwise the
        * screen would go blank on him before the OM has assigned anything.
        */
-      $brQ = db()->prepare('SELECT branch FROM bdo_branches WHERE bdo = ?');
-      $brQ->execute(array($bdo));
-      $myBranches = array();
-      foreach ($brQ->fetchAll() as $r) $myBranches[] = $r['branch'];
-      $ids = array();
-      if (count($myBranches)) {
-        $bin = implode(',', array_fill(0, count($myBranches), '?'));
-        $aq = db()->prepare("SELECT id FROM agents WHERE branch IN ($bin)" . perf_station_sql('agents', $month));
-        $aq->execute($myBranches);
-        foreach ($aq->fetchAll() as $r) $ids[] = (int)$r['id'];
-      } else {
-        /* NO LOCATION, NOT HIS AGENT - the old rule, for an officer with no
-         * branch yet: a file can credit a serve without anybody ever capturing
-         * where the man is, and such an agent is in nobody's round. */
-        $mineQ = db()->prepare('SELECT k.agent_id FROM agent_month_kpi k
-                                JOIN agents a ON a.id = k.agent_id
-                                WHERE k.month = ? AND k.bdo = ? AND k.kpi = "served"
-                                  AND TRIM(a.physical_location) <> ""');
-        $mineQ->execute(array($month, $bdo));
-        foreach ($mineQ->fetchAll() as $r) $ids[] = (int)$r['agent_id'];
-        foreach ($prio as $aid => $x) $ids[] = (int)$aid;
-        foreach ($uploaded as $aid => $x) $ids[] = (int)$aid;
-      }
-      $ids = array_values(array_unique($ids));
+      $round = bdo_round($month, $bdo);
+      $myBranches = $round['branches'];
+      $ids = $round['ids'];
       /* the NEW and carried-over badges are drawn from the base table, so they
        * must not claim an agent the branch rule has just left out */
       if (count($myBranches)) {
@@ -2142,6 +2121,137 @@ try {
      * A flagged BDO answers for himself: he CONFIRMS the flag or DISPUTES it
      * with a reason. His answer rides along in the OM's flag report. The KPI
      * credit is never changed by his answer - only the OM decides. */
+    /*
+     * ================= MY VISITS (v2.11) =================
+     *
+     * Every visit the officer has done, in one place that is his.
+     *
+     * Before this, a visit lived only as a tick on an agent row inside My
+     * Agents. He could see that THIS agent had been visited, but nowhere
+     * could he see what he had done - how many, which agents, on what day, or
+     * how far off his target he was. And when an upload took a tick off him,
+     * it left the agent row looking exactly as it had before he ever walked
+     * there. Work disappearing with no trace is the one thing a field officer
+     * cannot be asked to live with.
+     *
+     * The number here is the number HIS SCORE USES - bdo_scored_actuals, the
+     * same call his score panel makes - so "how far to 100%" on this page and
+     * the percentage he is paid on can never be two different figures.
+     */
+    case 'my_visits': {
+      $u = require_auth();
+      if (!can($u, 'mybase', 'v') && !is_manager($u)) fail('No access', 403);
+      $bdo = $u['username'];
+      /* the OM may read an officer's record; a BDO only ever his own */
+      $who = strtolower(trim((string)($_GET['bdo'] ?? '')));
+      if ($who !== '' && $who !== $bdo) { require_manager($u); $bdo = $who; }
+      $month = preg_match('/^\d{4}-\d{2}$/', (string)($_GET['month'] ?? '')) ? (string)$_GET['month'] : open_month();
+
+      /* the months he has anything in, so he can look back over the year */
+      $months = array();
+      $mq = db()->prepare("SELECT month FROM agent_month_kpi WHERE bdo = ? AND kpi = 'visit'
+                           UNION SELECT month FROM kpi_cleared WHERE bdo = ? AND kpi = 'visit'
+                           ORDER BY 1 DESC LIMIT 24");
+      $mq->execute(array($bdo, $bdo));
+      foreach ($mq->fetchAll() as $r) $months[] = (string)$r['month'];
+      if (!in_array($month, $months, true)) { array_unshift($months, $month); }
+
+      $round = bdo_round($month, $bdo);
+      $ids = $round['ids'];
+      /*
+       * EVERY VISIT HE HAS DONE, even one off his round. An officer with no
+       * branches yet, or one who ticked an agent who has since moved to
+       * another branch, must still see the work on this page - it is his
+       * record, not a branch report. The row says plainly when it does not
+       * count towards his target.
+       */
+      $own = array();
+      $oq = db()->prepare("SELECT agent_id FROM agent_month_kpi WHERE month = ? AND bdo = ? AND kpi = 'visit'");
+      $oq->execute(array($month, $bdo));
+      foreach ($oq->fetchAll() as $r) $own[] = (int)$r['agent_id'];
+      $inRound = array_flip($ids);
+      $all = array_values(array_unique(array_merge($ids, $own)));
+
+      $rows = array();
+      if (count($all)) {
+        $in = implode(',', array_fill(0, count($all), '?'));
+        $q = db()->prepare("SELECT a.id, a.acc, a.name, a.phone, a.branch, a.physical_location,
+                                   k.bdo vbdo, k.source vsrc, k.at vat, k.proof vproof, k.proof_note vnote,
+                                   up.label vlabel
+                            FROM agents a
+                            LEFT JOIN agent_month_kpi k
+                              ON k.agent_id = a.id AND k.month = ? AND k.kpi = 'visit'
+                            LEFT JOIN uploads up ON up.id = k.upload_id
+                            WHERE a.id IN ($in)
+                            ORDER BY (k.at IS NULL), k.at DESC, a.name");
+        $q->execute(array_merge(array($month), $all));
+        foreach ($q->fetchAll() as $r) {
+          $aid = (int)$r['id'];
+          $rows[] = array(
+            'id' => $aid, 'acc' => (string)$r['acc'], 'name' => (string)$r['name'],
+            'phone' => (string)$r['phone'], 'branch' => (string)$r['branch'],
+            'location' => (string)$r['physical_location'],
+            'visited' => $r['vbdo'] !== null,
+            'mine' => $r['vbdo'] !== null && (string)$r['vbdo'] === $bdo,
+            'by' => (string)($r['vbdo'] ?? ''), 'src' => (string)($r['vsrc'] ?? ''),
+            'at' => (string)($r['vat'] ?? ''), 'file' => (string)($r['vlabel'] ?? ''),
+            'inRound' => isset($inRound[$aid]),
+          );
+        }
+      }
+
+      /*
+       * WHAT A FILE TOOK OFF HIM. From v2.11 an upload can no longer clear a
+       * visit he ticked himself, so this fills only from what the old rule
+       * already took, and from credits the FILES gave each other. It stays on
+       * the page because the record of work removed is the point: a number
+       * that quietly drops is what sent him to ask in the first place.
+       */
+      $cleared = array();
+      $cq = db()->prepare("SELECT c.agent_id, c.source, c.at, c.cleared_at, a.acc, a.name, a.branch, up.label
+                           FROM kpi_cleared c
+                           JOIN agents a ON a.id = c.agent_id
+                           LEFT JOIN uploads up ON up.id = c.upload_id
+                           WHERE c.month = ? AND c.bdo = ? AND c.kpi = 'visit'
+                           ORDER BY c.cleared_at DESC LIMIT 200");
+      $cq->execute(array($month, $bdo));
+      foreach ($cq->fetchAll() as $r) {
+        $cleared[] = array('acc' => (string)$r['acc'], 'name' => (string)$r['name'],
+                           'branch' => (string)$r['branch'], 'src' => (string)$r['source'],
+                           'at' => (string)($r['at'] ?? ''), 'clearedAt' => (string)$r['cleared_at'],
+                           'file' => (string)($r['label'] ?? ''));
+      }
+
+      /* THE SCORED NUMBER, not one counted again here - see the note above */
+      $sa = bdo_scored_actuals($month, $bdo);
+      $done = (int)$sa['visit'];
+      $target = 0;
+      $tq = db()->prepare('SELECT visits_target FROM bdo_targets WHERE month = ? AND bdo = ?');
+      $tq->execute(array($month, $bdo));
+      if ($t = $tq->fetch()) $target = (int)$t['visits_target'];
+      $cfg = kpi_config($month);
+      $scored = !(isset($cfg['kpis']['visits']) && empty($cfg['kpis']['visits']['on']));
+
+      /* what he has done since he started, so the page is a record and not
+       * only this month's tally */
+      $lq = db()->prepare("SELECT COUNT(*) n FROM agent_month_kpi WHERE bdo = ? AND kpi = 'visit'");
+      $lq->execute(array($bdo));
+      $lifetime = (int)$lq->fetch()['n'];
+
+      respond(array(
+        'bdo' => $bdo, 'month' => $month, 'months' => $months,
+        'monthStatus' => month_status($month),
+        'branches' => $round['branches'],
+        'scored' => $scored,
+        'target' => $target, 'done' => $done,
+        'left' => $target > 0 ? max(0, $target - $done) : null,
+        'pct' => $target > 0 ? min(100, (int)round($done / $target * 100)) : null,
+        'roundSize' => count($ids),
+        'lifetime' => $lifetime,
+        'agents' => $rows, 'cleared' => $cleared,
+      ));
+    }
+
     case 'my_flags': {
       $u = require_auth(); require_perm($u, 'mybase', 'v');
       $month = preg_match('/^\d{4}-\d{2}$/', (string)($_GET['month'] ?? '')) ? $_GET['month'] : open_month();
@@ -2745,6 +2855,8 @@ try {
        * judged, because its answer outranks this file's silence (v2.6.1). */
       $bankServed = $scoring ? crdb_served_ids($month) : array();
       $bankKept = 0;
+      /* ticks an upload left alone because they are not its to judge */
+      $visitKept = 0;
 
       /* what the file says about each agent, filled in PASS 2 */
       $fileSays = array(); $fileAct = array();
@@ -2953,7 +3065,7 @@ try {
         foreach ($carries as $kk => $on) { if ($on) $judged[] = $kk; }
         if (count($judged)) {
           $inK = implode(',', array_fill(0, count($judged), '?'));
-          $lq = db()->prepare("SELECT k.id, k.agent_id, k.kpi,
+          $lq = db()->prepare("SELECT k.id, k.agent_id, k.kpi, k.source,
                                       EXISTS (SELECT 1 FROM base b WHERE b.month = k.month AND b.agent_id = k.agent_id
                                                 AND b.kind = 'new') AS recruit
                                FROM agent_month_kpi k JOIN agents a ON a.id = k.agent_id
@@ -2967,6 +3079,23 @@ try {
              * transacting this month, so he was served, whatever a weekly
              * file leaves out - the tick stands and is counted (v2.6.1). */
             if ($k0['kpi'] === 'served' && isset($bankServed[$aid])) { $bankKept++; continue; }
+            /*
+             * A VISIT HE TICKED HIMSELF IS NOT THE FILE'S TO TAKE OFF (v2.11).
+             *
+             * A visit is an EVENT, not a state. He stood in front of the agent
+             * and ticked it; the file is the office's paperwork about that
+             * month, and its not mentioning the visit is not evidence that the
+             * visit never happened - it is evidence that the paperwork does
+             * not carry it. Serving, APK and activeness are states the file
+             * genuinely re-states, so they still answer to it. A visit does
+             * not, so the file may only ADD visits it knows of, never remove
+             * one an officer put in himself.
+             *
+             * A visit an EARLIER FILE credited (source 'upload') is still the
+             * files' own business and is still cleared - otherwise a correction
+             * could never take back a credit a wrong file handed out.
+             */
+            if ($k0['kpi'] === 'visit' && $k0['source'] === 'bdo') { $visitKept++; continue; }
             if (isset($fileSays[$aid])) {
               if ($fileSays[$aid][$k0['kpi']]) continue;
             } elseif ((int)$k0['recruit']) {
@@ -3256,6 +3385,9 @@ try {
                     /* v2.6.1: served ticks this file is silent about that the
                      * bank's own daily file backs - kept, not cleared */
                     'bankKept' => $bankKept, 'bankAgents' => count($bankServed),
+                    /* visits the officers ticked themselves, which this file did not
+                     * name and no longer takes off them (v2.11) */
+                    'visitKept' => $visitKept,
                     'bankCredited' => $bankCredited,
                     'accelChecked' => $accelChecked));
     }

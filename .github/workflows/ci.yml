@@ -136,6 +136,45 @@ jobs:
           grep -q '"new":true' /tmp/t2.json
           echo "till report names the day's new agents"
 
+          # ---------- A TICKED VISIT IS NOT THE FILE'S TO TAKE OFF (v2.11) ----------
+          # End to end against a real upload: an officer ticks a visit, the next
+          # performance file does not name it, and the tick is still there after.
+          $MYQ -e "INSERT INTO agents (acc,name,branch,station,physical_location) \
+                   VALUES ('CI-VIS-2','VISIT AGENT TWO','CI-BRANCH','ARUSHA','CI road');"
+          $MYQ -e "INSERT INTO bdo_branches (bdo,branch) VALUES ('ci_bdo2','HYDOM');"
+          $MYQ -e "INSERT INTO agent_month_kpi (month,agent_id,kpi,bdo,source) \
+                   SELECT '$MM', id, 'visit', 'ci_bdo2', 'bdo' FROM agents WHERE acc='CI-BANK-1';"
+
+          # a performance file that CARRIES visits - so the sweep runs on them -
+          # but does NOT name the one he ticked
+          printf '%s' '{"mode":"performance","month":"'"$MM"'","week":"CI week","rows":[
+            {"AGENT ACC":"CI-BANK-1","Agent Name":"BANK AGENT ONE","Branch":"HYDOM",
+             "Served Status":"SERVED","Agent Visit":"NO","BDO":"ci_bdo2"},
+            {"AGENT ACC":"CI-VIS-2","Agent Name":"VISIT AGENT TWO","Branch":"CI-BRANCH",
+             "Served Status":"SERVED","Agent Visit":"YES","BDO":"ci_bdo2"}]}' > /tmp/up.json
+          curl -sf -b /tmp/cj -H "Content-Type: application/json" -H "X-Requested-With: imani" \
+            --data-binary @/tmp/up.json \
+            "http://127.0.0.1:8080/api.php?action=upload_weekly" > /tmp/up_res.json
+          cat /tmp/up_res.json
+          # the file did not name it, and the upload reports leaving it alone
+          grep -q '"visitKept":1' /tmp/up_res.json
+          # it is still in the ledger, and was not moved to kpi_cleared
+          $MYQ -N -e "SELECT COUNT(*) FROM agent_month_kpi k JOIN agents a ON a.id=k.agent_id \
+                      WHERE k.month='$MM' AND k.kpi='visit' AND k.source='bdo' AND a.acc='CI-BANK-1';" \
+            | grep -qx 1
+          $MYQ -N -e "SELECT COUNT(*) FROM kpi_cleared WHERE kpi='visit' AND source='bdo';" | grep -qx 0
+          # the file's OWN visit credit is still the files' business to judge
+          $MYQ -N -e "SELECT COUNT(*) FROM agent_month_kpi k JOIN agents a ON a.id=k.agent_id \
+                      WHERE k.month='$MM' AND k.kpi='visit' AND a.acc='CI-VIS-2';" | grep -qx 1
+          echo "a ticked visit survives the performance file"
+
+          # ---------- AND HE CAN SEE IT (v2.11) ----------
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=my_visits&bdo=ci_bdo2&month=$MM" > /tmp/mv.json
+          grep -q '"done":1' /tmp/mv.json
+          grep -q '"BANK AGENT ONE"' /tmp/mv.json
+          grep -q '"src":"bdo"' /tmp/mv.json
+          echo "my visits is his own record"
+
           # ---------- THE OFFICE'S OWN COPY (v2.7) ----------
           # A BACKUP NOBODY HAS RESTORED IS NOT A BACKUP, so this does not
           # check that a file downloads - it puts the database copy back into

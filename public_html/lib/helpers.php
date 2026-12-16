@@ -10,7 +10,7 @@ date_default_timezone_set('Africa/Dar_es_Salaam');
 /* Bumped with every release. The browser compares it against its own copy and
  * warns loudly if only SOME files were uploaded (the classic half-deploy that
  * makes buttons mysteriously stop working). */
-define('APP_VERSION', '2.10.0');
+define('APP_VERSION', '2.11.0');
 ini_set('display_errors', '0');
 
 function respond($data, $status = 200) {
@@ -1660,6 +1660,51 @@ function accel_claims_verify($month, $uploadId) {
     }
   } catch (Exception $e) { /* v36 not applied yet */ }
   return $out;
+}
+
+/*
+ * HIS ROUND, DECIDED IN ONE PLACE.
+ *
+ * HIS ROUND IS HIS BRANCHES - nothing else. The branch is the operating model,
+ * so one thing decides membership: the agent's branch is assigned to him. What
+ * used to be added on top - every agent he served this month that had a
+ * location captured, plus whatever an upload had filed under him - put agents
+ * from other men's streets in his round and counted them in his denominator.
+ *
+ * An officer who holds NO branch keeps the old composition, or his screens
+ * would go blank on him before the OM has assigned anything.
+ *
+ * This used to be written out inside the My Agents endpoint. My Visits asks
+ * the same question - which agents am I measured on? - and a second copy of
+ * the rule is a second answer waiting to drift, which would have the two
+ * screens disagreeing about what 100% even means.
+ */
+function bdo_round($month, $bdo) {
+  $brQ = db()->prepare('SELECT branch FROM bdo_branches WHERE bdo = ?');
+  $brQ->execute(array($bdo));
+  $branches = array();
+  foreach ($brQ->fetchAll() as $r) $branches[] = $r['branch'];
+  $ids = array();
+  if (count($branches)) {
+    $bin = implode(',', array_fill(0, count($branches), '?'));
+    $aq = db()->prepare("SELECT id FROM agents WHERE branch IN ($bin)" . perf_station_sql('agents', $month));
+    $aq->execute($branches);
+    foreach ($aq->fetchAll() as $r) $ids[] = (int)$r['id'];
+  } else {
+    /* NO LOCATION, NOT HIS AGENT - the old rule, for an officer with no
+     * branch yet: a file can credit a serve without anybody ever capturing
+     * where the man is, and such an agent is in nobody's round. */
+    $mineQ = db()->prepare('SELECT k.agent_id FROM agent_month_kpi k
+                            JOIN agents a ON a.id = k.agent_id
+                            WHERE k.month = ? AND k.bdo = ? AND k.kpi = "served"
+                              AND TRIM(a.physical_location) <> ""');
+    $mineQ->execute(array($month, $bdo));
+    foreach ($mineQ->fetchAll() as $r) $ids[] = (int)$r['agent_id'];
+    $bq = db()->prepare('SELECT agent_id FROM base WHERE month = ? AND bdo = ?');
+    $bq->execute(array($month, $bdo));
+    foreach ($bq->fetchAll() as $r) $ids[] = (int)$r['agent_id'];
+  }
+  return array('branches' => $branches, 'ids' => array_values(array_unique($ids)));
 }
 
 function base_progress($month, $ids) {

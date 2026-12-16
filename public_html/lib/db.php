@@ -522,6 +522,47 @@ function upgrade_schema($pdo) {
     schema_v42_apply($pdo);
     $pdo->prepare('UPDATE app_settings SET value = "42" WHERE name = "schema_version"')->execute();
   }
+  if ($ver < 43) {
+    schema_v43_apply($pdo);
+    $pdo->prepare('UPDATE app_settings SET value = "43" WHERE name = "schema_version"')->execute();
+  }
+}
+
+/*
+ * v43: THE VISITS THE FILES TOOK OFF, GIVEN BACK.
+ *
+ * A visit is something an officer DID. He stood in front of the agent and
+ * ticked it. The weekly file is the office's paperwork about that month, and
+ * when it did not happen to name the visit, the upload took the tick off him -
+ * so he opened his page after every upload and found work he had done missing,
+ * with nothing on any screen to tell him where it went.
+ *
+ * From v2.11 an upload can no longer clear a visit an officer ticked himself
+ * (api.php, the clearing sweep). This puts back the ones already taken.
+ *
+ * ONLY FOR MONTHS STILL OPEN. A closed month has been scored, settled and
+ * paid on. Changing what it says now - quietly, from a migration - would move
+ * numbers somebody has already acted on, and that is worse than the thing it
+ * is fixing. Those stay as they were settled, and My Visits shows them under
+ * what a file took off, so the record is there to read even where it does not
+ * count.
+ */
+function schema_v43_apply($pdo) {
+  try {
+    $pdo->exec("INSERT IGNORE INTO agent_month_kpi
+                  (month, agent_id, kpi, bdo, source, proof, proof_note, awarded_by, upload_id, at)
+                SELECT c.month, c.agent_id, c.kpi, c.bdo, c.source, c.proof, c.proof_note,
+                       c.awarded_by, c.upload_id, c.at
+                FROM kpi_cleared c
+                LEFT JOIN months m ON m.month = c.month
+                WHERE c.kpi = 'visit' AND c.source = 'bdo'
+                  AND COALESCE(m.status, 'OPEN') <> 'CLOSED'");
+    /* the tick is back, so the row saying it was taken off is no longer true */
+    $pdo->exec("DELETE c FROM kpi_cleared c
+                LEFT JOIN months m ON m.month = c.month
+                WHERE c.kpi = 'visit' AND c.source = 'bdo'
+                  AND COALESCE(m.status, 'OPEN') <> 'CLOSED'");
+  } catch (Exception $e) { error_log('IMANI v43: ' . $e->getMessage()); }
 }
 
 /*

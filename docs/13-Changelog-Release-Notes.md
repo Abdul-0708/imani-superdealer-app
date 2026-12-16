@@ -5,6 +5,64 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.11.0 — 2026-12-16 · A visit you tick is yours
+
+An officer ticked his visits through the week. The weekly performance file went up, and his
+visit count dropped — the ticks were gone from the agent rows, with nothing anywhere to say they
+had ever been made. He could not even prove what he had lost.
+
+### The file may add visits. It may never take one off.
+A visit is an **event**, not a state. He stood in front of the agent and ticked it. The weekly
+file is the office's paperwork about that month, and its not mentioning a visit is not evidence
+the visit never happened — it is evidence the paperwork does not carry it.
+
+- The upload's clearing sweep **no longer touches a visit an officer ticked himself.**
+- Serving, APK and activeness are states the file genuinely re-states, so they still answer to
+  it. Only visits change.
+- A visit an **earlier file** credited is still the files' own business and is still cleared —
+  otherwise a correction could never take back a credit a wrong file handed out.
+- The upload result now reports `visitKept`, so the OM sees how many it left alone.
+- Adding was never the problem: the upload has always used `INSERT IGNORE`, so a file naming a
+  visit he had already ticked has never double-counted it.
+
+### Schema v43 — the ones already taken, given back
+Every visit an officer ticked that a file had cleared is put back, **for months still open**.
+A closed month has been scored, settled and paid on; moving its numbers now, quietly, from a
+migration, would be worse than the thing it fixes. Those stay as they were settled — and are
+still readable on the new page under what a file took off.
+
+### My Visits — his own record
+A new sub-tab under **My Branch**, beside My Agents and Daily Report. No new nav entry.
+
+- **How far to 100%**: his visits against his target, with the bar and the figure still to go.
+  The number is the one his SCORE uses (`bdo_scored_actuals`), not a second count made on the
+  page, so this and the percentage he is paid on can never be two different figures. With no
+  target set it says so rather than inventing a denominator.
+- **Every agent in his branches**, visited first and most recent at the top, then the ones still
+  to go. Chips for All / Visited / Still to visit, a search box, and a month picker back over
+  the year.
+- **Where each visit came from** — *You*, a colleague by name, or *the office file* with the
+  file's own label. A visit the file credited him is not labelled "You": telling a man he did
+  something he cannot remember doing is how he ends up defending work that was never his.
+- **A visit outside his branches** is shown as his work and marked as not counting towards his
+  target, with a line saying how many — an unexplained gap between "5 visited" and "4 / 6" reads
+  as the app losing one of his visits, which is the complaint this page exists to end.
+- **What a file took off**, with the day he ticked it and the day it went. Going forward this
+  can only fill from file-given credits, but the record of removed work is the point.
+- Swahili throughout: *Ziara Zangu*.
+
+The round rule — which agents an officer is measured on — moved into one helper, `bdo_round()`,
+which My Agents and My Visits both read. Two copies would have been two answers waiting to
+drift, and then "100%" would mean different things on two screens of the same app.
+
+CI drives the whole thing against a real MySQL: a ticked visit, a performance file that carries
+visits but does not name his, and the tick still there afterwards — plus the file's own credit
+still being judged, and `my_visits` returning the record.
+
+APP_VERSION 2.11.0, assets v132, schema v43.
+
+---
+
 ## v2.10.0 — 2026-12-11 · Who they served, by name, on the same picture
 
 The till contribution picture said a till moved 2.4m yesterday. The question that always came

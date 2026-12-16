@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.10.0';
+  var APP_VERSION = '2.11.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -273,6 +273,38 @@
     'Too many for one picture': 'Ni wengi mno kwa picha moja',
     'agents across': 'mawakala katika',
     'tills. Pick fewer tills, or turn the agent list off.': 'till. Chagua till chache, au zima orodha ya mawakala.',
+    /* MY VISITS - a field officer's own page, so it is his language first */
+    'My Visits': 'Ziara Zangu',
+    'Every agent you have visited, and the ones still to go. A visit you tick is yours: an office file can add to this, never take it off.':
+      'Kila wakala uliyemtembelea, na waliobaki. Ziara unayoiweka ni yako: faili la ofisi linaweza kuongeza, haliwezi kuiondoa.',
+    'Visits this month': 'Ziara za mwezi huu',
+    'more to reach 100%': 'zaidi kufikia 100%',
+    'Target reached': 'Lengo limefikiwa',
+    'No visit target set for you this month': 'Huna lengo la ziara mwezi huu',
+    'agents in your branches': 'mawakala katika matawi yako',
+    'Visits are not being scored this month.': 'Ziara hazipimwi mwezi huu.',
+    'This month is closed - nothing here can change now.': 'Mwezi huu umefungwa - hakuna kinachoweza kubadilika sasa.',
+    'visits since you started': 'ziara tangu ulipoanza',
+    'Still to visit': 'Waliobaki kutembelewa',
+    'not in your branches': 'si wa matawi yako',
+    'not yet': 'bado',
+    'the office file': 'faili la ofisi',
+    'Visited': 'Ametembelewa',
+    'Search': 'Tafuta',
+    'of these are outside your branches, so they do not count towards your target':
+      'kati ya hizi ziko nje ya matawi yako, hivyo hazihesabiki kwenye lengo lako',
+    'You': 'Wewe',
+    'By': 'Na nani',
+    'name, account, branch': 'jina, akaunti, tawi',
+    'No visits recorded for this month yet.': 'Hakuna ziara iliyorekodiwa mwezi huu bado.',
+    'Every agent in your branches has been visited.': 'Kila wakala wa matawi yako ametembelewa.',
+    'No agents in your branches yet. Ask your OM to assign you a branch.':
+      'Hakuna mawakala katika matawi yako bado. Muombe OM akupe tawi.',
+    'Taken off by an office file': 'Zilizoondolewa na faili la ofisi',
+    'These visits were removed when a performance file did not name them. From now on a visit you tick yourself is never removed - this is the record of what was.':
+      'Ziara hizi ziliondolewa wakati faili la utendaji halikuzitaja. Kuanzia sasa ziara unayoiweka mwenyewe haiondolewi - hii ni kumbukumbu ya yaliyopita.',
+    'Ticked': 'Iliwekwa',
+    'Taken off': 'Iliondolewa',
     'nothing that day': 'hakuna siku hiyo',
     'new': 'wapya',
     'quiet this month': 'kimya mwezi huu',
@@ -1068,7 +1100,7 @@
    * that opens, so the sub-tabs are ordered by what that role does most.
    */
   var TAB_SUBS = {
-    mybase:      [['mybase', 'My Agents'], ['daily', 'Daily Report']],
+    mybase:      [['mybase', 'My Agents'], ['visits', 'My Visits'], ['daily', 'Daily Report']],
     /* Activeness sits with the agent list, not in My Branch: waking an agent
      * is work on the agent database, and the OM needs it without being given a
      * 'My Branch' tab that means nothing to him. */
@@ -1082,6 +1114,8 @@
   function subAllowed(key) {
     if (key === 'agents') return can('agents', 'v') || can('mybase', 'v');
     if (key === 'mybase') return !isOfficeRole() && can('mybase', 'v');
+    /* his own record of what he has walked - a field officer's page */
+    if (key === 'visits') return !isOfficeRole() && can('mybase', 'v');
     if (key === 'daily') return !isOfficeRole() && can('mybase', 'e');
     if (key === 'activeness') return isManager() || can('mybase', 'v');
     if (key === 'followup') return isManager() || can('mybase', 'v');
@@ -1558,6 +1592,7 @@
     else if (key === 'locations') viewLocations(v);
     else if (key === 'fuel') viewFuel(v);
     else if (key === 'mybase') viewMyBase(v);
+    else if (key === 'visits') viewMyVisits(v);
     else if (key === 'daily') viewDaily(v);
     else if (key === 'data') viewData(v);
     else if (key === 'inbox') viewInbox(v);
@@ -6142,6 +6177,163 @@
       '<div class="tablewrap cardwrap"><table class="cardable"><thead><tr><th>' + t('Recruit') + '</th><th>' + t('Stages') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
   }
   /* ---------------- Daily Report (separate BDO tab) ---------------- */
+  /*
+   * ===================== MY VISITS =====================
+   *
+   * What he has walked, and what is left.
+   *
+   * A visit used to exist only as a tick on an agent row inside My Agents. He
+   * could see that THIS agent had been visited; he could not see what HE had
+   * done - how many, which agents, on which day, or how far off his target he
+   * stood. Worse, when an upload took a tick off him the agent row went back
+   * to looking exactly as it had before he ever walked there, so the work did
+   * not merely stop counting: it left no mark at all.
+   *
+   * This page is his record. The headline figure is the one his SCORE uses,
+   * not a second count made here, so "how far to 100%" and the percentage he
+   * is paid on are the same number.
+   */
+  function viewMyVisits(v) {
+    v.innerHTML = '<h1 class="page-title">' + t('My Visits') + '</h1>' +
+      '<p class="page-sub">' + t('Every agent you have visited, and the ones still to go. A visit you tick is yours: an office file can add to this, never take it off.') + '</p>' +
+      '<div id="mvBox"><div class="note">' + t('Loading') + '...</div></div>';
+    myVisitsLoad();
+  }
+  function myVisitsLoad() {
+    api('my_visits', { qs: state._mvMonth ? '&month=' + encodeURIComponent(state._mvMonth) : '' })
+      .then(function (d) {
+        state._mv = d; state._mvMonth = d.month;
+        var box = elById('mvBox'); if (!box) return;
+        box.innerHTML = myVisitsHtml(d);
+        myVisitsRewire();
+      }, function (e) { var b = elById('mvBox'); if (b) b.innerHTML = errBox(e); });
+  }
+  function myVisitsRewire() {
+    var box = elById('mvBox'), sb = elById('mvSearch');
+    if (!box || !sb) return;
+    sb.addEventListener('input', function () {
+      var q = sb.value.trim().toLowerCase();
+      var n = 0;
+      box.querySelectorAll('tbody tr[data-s]').forEach(function (tr) {
+        var hit = !q || tr.getAttribute('data-s').indexOf(q) >= 0;
+        tr.style.display = hit ? '' : 'none';
+        if (hit) n++;
+      });
+      var c = elById('mvCount'); if (c) c.textContent = fmt(n) + ' ' + t('shown');
+    });
+  }
+  function mvWhen(at) {
+    /* '2026-12-09 14:22:01' -> '9 Dec' - the day is what he remembers by */
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(at || ''));
+    if (!m) return '';
+    var M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return Number(m[3]) + ' ' + M[Number(m[2]) - 1];
+  }
+  function myVisitsHtml(d) {
+    var rows = d.agents || [];
+    var done = Number(d.done) || 0;
+    var f = state._mvFilter || 'all';
+    var list = rows.filter(function (a) {
+      if (f === 'done') return a.visited;
+      if (f === 'todo') return !a.visited;
+      return true;
+    });
+    var nDone = rows.filter(function (a) { return a.visited; }).length;
+    var nTodo = rows.length - nDone;
+
+    var months = (d.months || []).map(function (m) {
+      return '<option value="' + esc(m) + '"' + (m === d.month ? ' selected' : '') + '>' + esc(monthWords(m)) + '</option>';
+    }).join('');
+
+    /*
+     * HOW FAR TO 100%. With a target set, the tile is the attainment his score
+     * is built on. With none set, there is no 100% to be far from, and a bar
+     * invented out of his branch size would be a different promise from the
+     * one he is measured against - so it says what it knows and nothing more.
+     */
+    var head = d.target > 0
+      ? kpiTile('check', t('Visits this month'), fmt(done) + ' / ' + fmt(d.target), done, d.target,
+                (d.left > 0
+                  ? '<b>' + fmt(d.left) + '</b> ' + t('more to reach 100%')
+                  : '<b>' + t('Target reached') + '</b>'))
+      : kpiTile('check', t('Visits this month'), fmt(done), null, null,
+                t('No visit target set for you this month') +
+                (d.roundSize ? ' \u00b7 ' + fmt(d.roundSize) + ' ' + t('agents in your branches') : ''));
+
+    var notes = [];
+    if (!d.scored) notes.push(t('Visits are not being scored this month.'));
+    if (d.monthStatus === 'CLOSED') notes.push(t('This month is closed - nothing here can change now.'));
+    if (d.lifetime) notes.push(fmt(d.lifetime) + ' ' + t('visits since you started'));
+    /*
+     * WHY THE TILE AND THE LIST CAN DISAGREE. He is scored on his branches, so
+     * a visit to an agent outside them is real work that does not count here.
+     * Unexplained, the gap between "5 visited" and "4 / 6" reads as the app
+     * losing one of his visits - the very complaint this page exists to end.
+     */
+    var off = rows.filter(function (a) { return a.visited && !a.inRound; }).length;
+    if (off) notes.push(fmt(off) + ' ' + t('of these are outside your branches, so they do not count towards your target'));
+
+    var body = list.map(function (a) {
+      var key = ((a.name || '') + ' ' + (a.acc || '') + ' ' + (a.branch || '') + ' ' +
+                 (a.location || '') + ' ' + (a.by || '')).toLowerCase();
+      /* WHERE IT CAME FROM, not who it is credited to. A visit the FILE gave
+       * him is the file's, even though it scores for him: telling him "You"
+       * for a tick he never made is how he ends up defending work he cannot
+       * remember doing. */
+      var who = !a.visited ? ''
+        : (a.src === 'bdo'
+            ? (a.mine ? '<b>' + t('You') + '</b>' : esc(a.by))
+            : '<span class="note">' + t('the office file') + (a.file ? ' \u00b7 ' + esc(a.file) : '') + '</span>');
+      return '<tr data-s="' + esc(key) + '"' + (a.visited ? '' : ' class="dim"') + '>' +
+        '<td><b>' + esc(a.name || a.acc) + '</b><div class="note">' + esc(a.acc) +
+          (a.inRound ? '' : ' \u00b7 <span class="pill">' + t('not in your branches') + '</span>') + '</div></td>' +
+        '<td>' + esc(a.branch || '-') + '</td>' +
+        '<td>' + (a.visited
+          ? '<span class="pill good">' + svg('check') + ' ' + esc(mvWhen(a.at) || t('done')) + '</span>'
+          : '<span class="note">' + t('not yet') + '</span>') + '</td>' +
+        '<td>' + who + '</td></tr>';
+    }).join('');
+
+    var cleared = (d.cleared || []).map(function (c) {
+      return '<tr><td><b>' + esc(c.name || c.acc) + '</b><div class="note">' + esc(c.acc) + '</div></td>' +
+        '<td>' + esc(c.branch || '-') + '</td>' +
+        '<td>' + esc(mvWhen(c.at) || '-') + '</td>' +
+        '<td>' + esc(mvWhen(c.clearedAt)) + (c.file ? ' <span class="note">' + esc(c.file) + '</span>' : '') + '</td></tr>';
+    }).join('');
+
+    return '<div class="panel">' +
+      '<div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">' +
+        '<div class="field"><label>' + t('Month') + '</label><select id="mvMonth" data-change="mvMonth">' + months + '</select></div>' +
+        '<div class="field" style="flex:1;min-width:180px"><label>' + t('Search') + '</label>' +
+          '<input id="mvSearch" placeholder="' + t('name, account, branch') + '"></div>' +
+      '</div>' +
+      '<div class="tiles">' + head + '</div>' +
+      (notes.length ? '<p class="note">' + notes.join(' \u00b7 ') + '</p>' : '') +
+      '</div>' +
+      '<div class="panel">' +
+      '<div class="row subtabs" style="gap:6px;flex-wrap:wrap;margin-bottom:10px">' +
+        '<button class="role-chip' + (f === 'all' ? ' active' : '') + '" data-action="mvFilter" data-v="all">' +
+          t('All') + ' <span class="pill">' + fmt(rows.length) + '</span></button>' +
+        '<button class="role-chip' + (f === 'done' ? ' active' : '') + '" data-action="mvFilter" data-v="done">' +
+          t('Visited') + ' <span class="pill good">' + fmt(nDone) + '</span></button>' +
+        '<button class="role-chip' + (f === 'todo' ? ' active' : '') + '" data-action="mvFilter" data-v="todo">' +
+          t('Still to visit') + ' <span class="pill">' + fmt(nTodo) + '</span></button>' +
+        '<span class="note" id="mvCount" style="margin-left:auto">' + fmt(list.length) + ' ' + t('shown') + '</span>' +
+      '</div>' +
+      (list.length
+        ? '<div class="tablewrap"><table><thead><tr><th>' + t('Agent') + '</th><th>' + t('Branch') + '</th>' +
+          '<th>' + t('Visited') + '</th><th>' + t('By') + '</th></tr></thead><tbody>' + body + '</tbody></table></div>'
+        : emptyState('users', t('Nothing here'),
+            f === 'done' ? t('No visits recorded for this month yet.')
+            : f === 'todo' ? t('Every agent in your branches has been visited.')
+            : t('No agents in your branches yet. Ask your OM to assign you a branch.'))) +
+      '</div>' +
+      (cleared ? '<div class="panel"><h2>' + svg('alert') + t('Taken off by an office file') + '</h2>' +
+        '<p class="note">' + t('These visits were removed when a performance file did not name them. From now on a visit you tick yourself is never removed - this is the record of what was.') + '</p>' +
+        '<div class="tablewrap"><table><thead><tr><th>' + t('Agent') + '</th><th>' + t('Branch') + '</th>' +
+        '<th>' + t('Ticked') + '</th><th>' + t('Taken off') + '</th></tr></thead><tbody>' + cleared + '</tbody></table></div></div>' : '');
+  }
+
   function viewDaily(v) {
     /* base gives his weighted performance so each saved report moves the trend */
     Promise.all([api('daily_reports_get'), api('base'), isSpecial() ? api('recruit_pipe_list') : Promise.resolve(null),
@@ -9859,7 +10051,7 @@
   /* ---------------- events ---------------- */
   /* Buttons that fire a request show their own spinner until the network
    * settles, so nobody taps twice wondering whether it registered. */
-  var NO_SPIN = { tab: 1, closeModal: 1, toggleTheme: 1, themePick: 1, palSet: 1, toggleLang: 1,
+  var NO_SPIN = { mvFilter: 1, tab: 1, closeModal: 1, toggleTheme: 1, themePick: 1, palSet: 1, toggleLang: 1,
                   togglePw: 1, backToLogin: 1, agentClear: 1, flClear: 1,
                   baseBand: 1, kpiMark: 1, reveal: 1, dlTab: 1, dlMode: 1,
                   dlTillWhen: 1, dlTillAll: 1, dlTill: 1 };
@@ -9902,6 +10094,14 @@
       state._sub = state._sub || {};
       state._sub[state.tab] = node.getAttribute('data-s');
       renderTab();
+      return;
+    }
+    /* MY VISITS: the filter repaints the list he is already looking at, so it
+     * must not go back to the server - the answer is already in hand. */
+    if (a === 'mvFilter') {
+      state._mvFilter = node.getAttribute('data-v') || 'all';
+      var mvb = elById('mvBox');
+      if (mvb && state._mv) { mvb.innerHTML = myVisitsHtml(state._mv); myVisitsRewire(); }
       return;
     }
     if (a === 'moreNav') { moreNavSheet(); return; }
@@ -10551,6 +10751,9 @@
     }
     /* the tills are held by the ones switched OFF, so a till that turns up in
      * tomorrow's file is on the picture rather than quietly missing from it */
+    if (n && n.getAttribute && n.getAttribute('data-change') === 'mvMonth') {
+      state._mvMonth = n.value; state._mv = null; myVisitsLoad(); return;
+    }
     if (n && n.getAttribute && n.getAttribute('data-change') === 'dlTillNames') {
       state._dlTillNames = !!n.checked;
       if (n.parentNode && n.parentNode.classList) n.parentNode.classList.toggle('on', n.checked);
