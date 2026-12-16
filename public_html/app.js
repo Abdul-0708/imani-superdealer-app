@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.11.0';
+  var APP_VERSION = '2.11.1';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -286,6 +286,10 @@
     'This month is closed - nothing here can change now.': 'Mwezi huu umefungwa - hakuna kinachoweza kubadilika sasa.',
     'visits since you started': 'ziara tangu ulipoanza',
     'Still to visit': 'Waliobaki kutembelewa',
+    'Tick visit': 'Weka ziara',
+    'Visit recorded': 'Ziara imeandikwa',
+    'Tick a visit here as you make it - it counts exactly the same as the agent list':
+      'Weka ziara hapa unapoifanya - inahesabika sawasawa na kwenye orodha ya mawakala',
     'not in your branches': 'si wa matawi yako',
     'not yet': 'bado',
     'the office file': 'faili la ofisi',
@@ -6229,6 +6233,37 @@
     var M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     return Number(m[3]) + ' ' + M[Number(m[2]) - 1];
   }
+  /*
+   * TICKING A VISIT FROM THIS PAGE (v2.11.1).
+   *
+   * The same endpoint the agent list calls - one ledger and one way in, so a
+   * visit is a visit wherever he recorded it. What is different is what
+   * happens after: the page is read back from the server instead of the chip
+   * being swapped where it stands.
+   *
+   * That costs one request and is worth it. The whole promise of this page is
+   * the distance to 100%, and that figure is the SCORED one - worked out from
+   * his branches, his flags and the month's weights, none of which can be
+   * recomputed honestly in the browser. A chip that went green while the
+   * headline stayed on 4 / 6 would tell him the tick had not counted, which is
+   * the exact fear this page was built to answer.
+   */
+  function mvMark(id, name) {
+    api('kpi_mark', { body: { agentId: Number(id), kpi: 'visit' } })
+      .then(function () {
+        toast(t('Visit recorded') + ' - ' + esc(name), 'ok');
+        myVisitsLoad();
+      })
+      .catch(function (e) {
+        toast(e.message, 'err');
+        /* The server ANSWERED - already ticked by a colleague, the month just
+         * closed, visits switched off mid-month - so what is on screen is out
+         * of date and the truth is one read away. A dead connection answers
+         * nothing, and redrawing then would throw away a list he can still
+         * work from. */
+        if (e.data) myVisitsLoad();
+      });
+  }
   function myVisitsHtml(d) {
     var rows = d.agents || [];
     var done = Number(d.done) || 0;
@@ -6272,6 +6307,11 @@
      */
     var off = rows.filter(function (a) { return a.visited && !a.inRound; }).length;
     if (off) notes.push(fmt(off) + ' ' + t('of these are outside your branches, so they do not count towards your target'));
+    /* Two doors to one record is only reassuring if the page says so - an
+     * officer who thinks this tick is a different tick will go and do it twice. */
+    if (d.canMark && rows.length > nDone) {
+      notes.push(t('Tick a visit here as you make it - it counts exactly the same as the agent list'));
+    }
 
     var body = list.map(function (a) {
       var key = ((a.name || '') + ' ' + (a.acc || '') + ' ' + (a.branch || '') + ' ' +
@@ -6284,13 +6324,21 @@
         : (a.src === 'bdo'
             ? (a.mine ? '<b>' + t('You') + '</b>' : esc(a.by))
             : '<span class="note">' + t('the office file') + (a.file ? ' \u00b7 ' + esc(a.file) : '') + '</span>');
-      return '<tr data-s="' + esc(key) + '"' + (a.visited ? '' : ' class="dim"') + '>' +
+      return '<tr data-s="' + esc(key) + '">' +
         '<td><b>' + esc(a.name || a.acc) + '</b><div class="note">' + esc(a.acc) +
           (a.inRound ? '' : ' \u00b7 <span class="pill">' + t('not in your branches') + '</span>') + '</div></td>' +
         '<td>' + esc(a.branch || '-') + '</td>' +
         '<td>' + (a.visited
           ? '<span class="pill good">' + svg('check') + ' ' + esc(mvWhen(a.at) || t('done')) + '</span>'
-          : '<span class="note">' + t('not yet') + '</span>') + '</td>' +
+          /* HE IS STANDING AT THE SHOP. The page that tells him twelve are
+           * left is the page the thirteenth should come off, so the row he is
+           * already looking at carries the tick. Where he may not mark - an OM
+           * reading his record, a month he is only looking back at - it stays
+           * the plain words it was. */
+          : (d.canMark
+              ? '<button class="kchip todo" data-action="mvMark" data-id="' + a.id +
+                '" data-name="' + esc(a.name || a.acc) + '">' + t('Tick visit') + '</button>'
+              : '<span class="note">' + t('not yet') + '</span>')) + '</td>' +
         '<td>' + who + '</td></tr>';
     }).join('');
 
@@ -10055,6 +10103,28 @@
                   togglePw: 1, backToLogin: 1, agentClear: 1, flClear: 1,
                   baseBand: 1, kpiMark: 1, reveal: 1, dlTab: 1, dlMode: 1,
                   dlTillWhen: 1, dlTillAll: 1, dlTill: 1 };
+  /*
+   * TAP, THEN CONFIRM. The first tap arms the chip and turns it into
+   * 'Confirm?'; the second, within four seconds, does the work. A KPI mark is
+   * money at the end of the month and a phone lives in a pocket, so no credit
+   * is ever one accidental tap away. It disarms itself so a chip left armed
+   * does not sit there waiting to fire at the next brush of a thumb.
+   */
+  function armThenDo(node, go) {
+    if (node.getAttribute('data-armed')) {
+      node.removeAttribute('data-armed'); node.classList.remove('arm');
+      go();
+      return;
+    }
+    node.setAttribute('data-armed', '1'); node.setAttribute('data-label', node.innerHTML);
+    node.classList.add('arm'); node.innerHTML = t('Confirm?');
+    setTimeout(function () {
+      if (node.getAttribute('data-armed')) {
+        node.removeAttribute('data-armed'); node.classList.remove('arm');
+        node.innerHTML = node.getAttribute('data-label');
+      }
+    }, 4000);
+  }
   function spinWhileBusy(node) {
     if (!node || node.tagName !== 'BUTTON' || node.classList.contains('loading')) return;
     var before = netCount;
@@ -10146,23 +10216,7 @@
     if (a === 'dashLoad') { state.month = elById('dashMonth').value; renderTab(); return; }
     if (a === 'liveLoad') { liveTodayLoad(); return; }
     if (a === 'baseBand') { state._baseBand = node.getAttribute('data-b'); renderTab(); return; }
-    if (a === 'accelClaim') {
-      /* tap-and-CONFIRM, like the KPI chips */
-      if (node.getAttribute('data-armed')) {
-        node.removeAttribute('data-armed'); node.classList.remove('arm');
-        accelClaim(node);
-      } else {
-        node.setAttribute('data-armed', '1'); node.setAttribute('data-label', node.innerHTML);
-        node.classList.add('arm'); node.innerHTML = t('Confirm?');
-        setTimeout(function () {
-          if (node.getAttribute('data-armed')) {
-            node.removeAttribute('data-armed'); node.classList.remove('arm');
-            node.innerHTML = node.getAttribute('data-label');
-          }
-        }, 4000);
-      }
-      return;
-    }
+    if (a === 'accelClaim') { armThenDo(node, function () { accelClaim(node); }); return; }
     if (a === 'accelUnclaim') {
       api('accel_unclaim', { body: { agentId: node.getAttribute('data-id') } }).then(function () {
         toast(t('Tick removed'), 'ok');
@@ -10251,20 +10305,17 @@
     if (a === 'prevPage') { state.agentPage = Math.max(1, (state.agentPage || 1) - 1); agentsBodyLoad(); return; }
     if (a === 'nextPage') { state.agentPage = (state.agentPage || 1) + 1; agentsBodyLoad(); return; }
     if (a === 'kpiMark') {
-      /* tap-and-CONFIRM: first tap arms the chip, second tap (within 4s) marks */
-      if (node.getAttribute('data-armed')) {
-        node.removeAttribute('data-armed'); node.classList.remove('arm');
+      armThenDo(node, function () {
         kpiMark(node.getAttribute('data-id'), node.getAttribute('data-kpi'), node.getAttribute('data-name'), node);
-      } else {
-        node.setAttribute('data-armed', '1'); node.setAttribute('data-label', node.innerHTML);
-        node.classList.add('arm'); node.innerHTML = t('Confirm?');
-        setTimeout(function () {
-          if (node.getAttribute('data-armed')) {
-            node.removeAttribute('data-armed'); node.classList.remove('arm');
-            node.innerHTML = node.getAttribute('data-label');
-          }
-        }, 4000);
-      }
+      });
+      return;
+    }
+    /* The visit he ticks off My Visits goes through the same gate as the chip
+     * on the agent list, because it is the same credit. */
+    if (a === 'mvMark') {
+      armThenDo(node, function () {
+        mvMark(node.getAttribute('data-id'), node.getAttribute('data-name'));
+      });
       return;
     }
     if (a === 'kpiUnmark') { kpiUnmark(node.getAttribute('data-id'), node.getAttribute('data-kpi'), node); return; }

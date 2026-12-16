@@ -177,7 +177,49 @@ jobs:
           grep -q '"done":1' /tmp/mv.json
           grep -q '"BANK AGENT ONE"' /tmp/mv.json
           grep -q '"src":"bdo"' /tmp/mv.json
+          # the OM is READING his record, not keeping it: no tick button on a
+          # page that is not his own
+          grep -q '"canMark":false' /tmp/mv.json
           echo "my visits is his own record"
+
+          # ---------- AND HE CAN TICK ONE STRAIGHT OFF IT (v2.11.1) ----------
+          # A real field officer, signed in as himself: the page offers the
+          # tick, the tick lands in the ledger, and the SCORED figure he is
+          # paid on moves with it.
+          $MYQ -e "INSERT INTO agents (acc,name,branch,station) \
+                   VALUES ('CI-VIS-3','VISIT AGENT THREE','CI-JOHN','ARUSHA');"
+          $MYQ -e "INSERT INTO bdo_branches (bdo,branch) VALUES ('john','CI-JOHN');"
+          curl -sf -c /tmp/jj -H "Content-Type: application/json" -H "X-Requested-With: imani" \
+            -d '{"username":"john","password":"imani123"}' \
+            "http://127.0.0.1:8080/api.php?action=login" | grep -q '"john"'
+          curl -sf -b /tmp/jj -H "Content-Type: application/json" -H "X-Requested-With: imani" \
+            -d '{"current":"imani123","new":"CiBdo#2026"}' \
+            "http://127.0.0.1:8080/api.php?action=change_password" | grep -q '"ok":true'
+          curl -sf -b /tmp/jj "http://127.0.0.1:8080/api.php?action=my_visits" > /tmp/mv1.json
+          cat /tmp/mv1.json
+          grep -q '"canMark":true' /tmp/mv1.json
+          grep -q '"done":0' /tmp/mv1.json
+          grep -q '"VISIT AGENT THREE"' /tmp/mv1.json
+          AID=$($MYQ -N -e "SELECT id FROM agents WHERE acc='CI-VIS-3';")
+          curl -sf -b /tmp/jj -H "Content-Type: application/json" -H "X-Requested-With: imani" \
+            -d '{"agentId":'"$AID"',"kpi":"visit"}' \
+            "http://127.0.0.1:8080/api.php?action=kpi_mark" | grep -q '"ok":true'
+          # it is his, by his own hand, and nothing else wrote it
+          $MYQ -N -e "SELECT COUNT(*) FROM agent_month_kpi \
+                      WHERE month='$MM' AND agent_id=$AID AND kpi='visit' AND bdo='john' AND source='bdo';" \
+            | grep -qx 1
+          # serving - and only serving - puts an agent in a round: a tick is
+          # not a claim on him
+          $MYQ -N -e "SELECT COUNT(*) FROM base WHERE month='$MM' AND agent_id=$AID;" | grep -qx 0
+          # and the page he ticked it from says so, in the figure he is scored on
+          curl -sf -b /tmp/jj "http://127.0.0.1:8080/api.php?action=my_visits" > /tmp/mv2.json
+          grep -q '"done":1' /tmp/mv2.json
+          grep -q '"mine":true' /tmp/mv2.json
+          # twice is refused, so a double tap cannot double-count
+          curl -s -b /tmp/jj -H "Content-Type: application/json" -H "X-Requested-With: imani" \
+            -d '{"agentId":'"$AID"',"kpi":"visit"}' \
+            "http://127.0.0.1:8080/api.php?action=kpi_mark" | grep -q 'Already done by john'
+          echo "a BDO ticks a visit from My Visits, once"
 
           # ---------- THE OFFICE'S OWN COPY (v2.7) ----------
           # A BACKUP NOBODY HAS RESTORED IS NOT A BACKUP, so this does not

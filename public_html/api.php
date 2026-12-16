@@ -2238,14 +2238,39 @@ try {
       $lq->execute(array($bdo));
       $lifetime = (int)$lq->fetch()['n'];
 
+      /*
+       * MAY HE TICK A VISIT STRAIGHT OFF THIS PAGE? (v2.11.1)
+       *
+       * Four conditions, and each one is a wrong number waiting to happen if
+       * it is skipped:
+       *   - his OWN record. An OM reading an officer's page is reading it;
+       *     ticking on his behalf is an award, and an award goes through the
+       *     OM's own screen where it is recorded as his decision.
+       *   - the OPEN month. kpi_mark always writes to the open month, so a
+       *     button offered while he is looking back at November would quietly
+       *     tick December - the one thing a page about trust must not do.
+       *   - the month is not CLOSED (belt and braces: a closed month is never
+       *     the open one, but the page says 'nothing here can change now' and
+       *     the button must agree with it).
+       *   - visits are being MEASURED this month, which is the same test
+       *     kpi_marks_active() applies, so the chip can never offer what the
+       *     server is about to refuse.
+       */
+      $canMark = ($bdo === $u['username'] && $month === open_month()
+                  && month_status($month) !== 'CLOSED' && $scored
+                  && (is_manager($u) || can($u, 'mybase', 'e')));
+
       respond(array(
         'bdo' => $bdo, 'month' => $month, 'months' => $months,
         'monthStatus' => month_status($month),
         'branches' => $round['branches'],
-        'scored' => $scored,
+        'scored' => $scored, 'canMark' => $canMark,
         'target' => $target, 'done' => $done,
+        /* no 'pct' here: the page works the percentage out from done and
+         * target the way every other tile in the app does, and a second one
+         * computed here - clamped at 100, where the tile honestly shows 117% -
+         * would be two answers to one question waiting to be read by mistake */
         'left' => $target > 0 ? max(0, $target - $done) : null,
-        'pct' => $target > 0 ? min(100, (int)round($done / $target * 100)) : null,
         'roundSize' => count($ids),
         'lifetime' => $lifetime,
         'agents' => $rows, 'cleared' => $cleared,

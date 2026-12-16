@@ -5,6 +5,59 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.11.1 — 2026-12-16 · Tick it where you see it
+
+My Visits told the officer which agents were still to go, and then sent him to another screen to
+do something about it. The page that says *twelve left* is the page the thirteenth should come
+off.
+
+### Tick visit, on the row that is still to go
+- Every un-visited row on **My Visits** now carries a **Tick visit** button. Tap once to arm it
+  (**Confirm?**), tap again within four seconds to record the visit — the same gate as the chips
+  on My Agents, because a KPI mark is money at the end of the month and a phone lives in a
+  pocket.
+- It calls the **same endpoint** the agent list calls. One ledger, one route in: a visit is a
+  visit wherever he recorded it, never a second record to reconcile. The page says so in a line,
+  because an officer who thinks this is a different tick will go and do it twice.
+- The page is **read back from the server** after a tick rather than the chip being swapped where
+  it stands. That costs one request and is worth it: the promise of the page is the distance to
+  100%, and that figure is the *scored* one — worked out from his branches, his flags and the
+  month's weights. A chip that went green while the headline stayed on 4 / 6 would tell him the
+  tick had not counted, which is the exact fear the page exists to answer.
+- Ticking an agent **outside his branches** moves the list and not the tile, exactly as the
+  scoring does, and the line explaining the gap is already there.
+
+### Where the button is not offered
+The server decides, not the page (`canMark`), because anyone can post straight to the endpoint:
+
+- **Only his own record.** An OM reading an officer's page is reading it. Ticking on his behalf
+  is an *award*, and an award goes through the OM's own screen where it is recorded as his
+  decision.
+- **Only the open month.** `kpi_mark` always writes to the open month, so a button offered while
+  he looks back at November would quietly tick December — the one thing a page about trust must
+  not do.
+- **Only while visits are measured**, the same test the server applies when it accepts a mark, so
+  a button can never offer what the server is about to refuse.
+
+### Smaller
+- The tap-and-confirm pattern was written out three times (KPI chips, acceleration claims, and
+  now this). One `armThenDo()` helper, three callers: the confirm behaves the same everywhere,
+  and will keep doing so.
+- `my_visits` no longer returns `pct`. The tile works the percentage out from done and target the
+  way every other tile in the app does — and honestly shows 117% for seven visits against a
+  target of six, where the dropped field clamped it to 100. Two answers to one question is a
+  wrong number waiting to be read.
+- A `class="dim"` on the un-visited rows that no stylesheet has ever styled. The row he is meant
+  to act on was never the row to fade.
+
+### Checked
+CI drives it against a real MySQL: a BDO signs in as himself, his page offers the tick
+(`canMark`), the tick lands in the ledger as his own (`source='bdo'`), the scored figure moves
+from 0 to 1, a second tap is refused, and the agent is **not** moved into his base — serving, and
+only serving, puts an agent in a round. The OM reading that same record gets `canMark:false`.
+
+---
+
 ## v2.11.0 — 2026-12-16 · A visit you tick is yours
 
 An officer ticked his visits through the week. The weekly performance file went up, and his
