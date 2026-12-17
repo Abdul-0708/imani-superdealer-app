@@ -714,11 +714,12 @@ try {
       /* High-earner band filter (A..E, or F = not on the commission list). */
       $fband = strtoupper(trim((string)($_GET['fband'] ?? '')));
       if (preg_match('/^[A-E]$/', $fband)) {
-        $lo = array('A' => 2000000, 'B' => 1000000, 'C' => 500000, 'D' => 100000, 'E' => 50000);
-        $hi = array('A' => null, 'B' => 2000000, 'C' => 1000000, 'D' => 500000, 'E' => 100000);
+        /* the one ladder, from he_bands() - never a second copy of five numbers */
+        $lo = null; $hi = null;
+        foreach (he_bands() as $r) { if ($r['b'] === $fband) { $lo = $r['min']; $hi = $r['max']; } }
         $c = 'EXISTS (SELECT 1 FROM high_earners h WHERE h.acc = agents.acc AND h.commission > ?';
-        $vals[] = $lo[$fband];
-        if ($hi[$fband] !== null) { $c .= ' AND h.commission <= ?'; $vals[] = $hi[$fband]; }
+        $vals[] = $lo;
+        if ($hi !== null) { $c .= ' AND h.commission <= ?'; $vals[] = $hi; }
         $conds[] = $c . ')';
       } elseif ($fband === 'F') {
         $conds[] = 'NOT EXISTS (SELECT 1 FROM high_earners h WHERE h.acc = agents.acc)';
@@ -2031,31 +2032,73 @@ try {
      * this month (checked LIVE against the ledger, so every weekly upload or
      * BDO tap updates it) shows on the BDOs' priority list in bands:
      *   A >2,000,000 | B >1,000,000 | C >500,000 | D >100,000 | E >50,000
+     * The ladder itself lives in he_bands() - see helpers.php.
+     *
+     * WHICH COLUMN IS THE MONEY (v2.12). The office file carries two: TOTAL
+     * COMMISSION, what the agent earned, and SA COMMISSION, the dealer's fifth
+     * of it. The band is a statement about the AGENT, so it is read from TOTAL
+     * COMMISSION. Read from the dealer's fifth - which is what this did - the
+     * whole ladder slides down one rung and more: on the November file it put
+     * nobody at all in A, B or C and only 338 agents on the list, against
+     * 1,151 and a top band of two when the agent's own figure is read. A
+     * priority list whose top three bands are empty sends every BDO after the
+     * same crowd of D and E.
      */
     case 'high_earners_upload': {
       $u = require_auth(); require_manager($u);
       $rows = bval('rows', array());
       if (!is_array($rows) || !count($rows)) fail('No rows provided');
+
+      /* THE COLUMN IS CHOSEN ONCE, FROM THE HEADERS - not per row. Picked per
+       * row, an agent whose Total Commission cell is blank would quietly fall
+       * through to the dealer's fifth and be banded on a different measure
+       * from the man above him. A blank cell is nought, and nought is off the
+       * list; it is never an invitation to read another column. */
+      /* 'Total' alone is deliberately NOT here: a file's Total column is as
+       * likely to be a count of transactions as an amount of money, and the
+       * band would be built on it silently. */
+      $comCols = array('Total Commission','Total Comission','Commission Total',
+                       'SA Commission','Commission','Commission Amount','Amount');
+      $head = row_index(reset($rows));
+      $comCol = '';
+      foreach ($comCols as $cn) { if (array_key_exists(norm_key($cn), $head)) { $comCol = $cn; break; } }
+      if ($comCol === '') fail('No commission column in that file - it needs Total Commission (or SA Commission)');
+      $comKey = norm_key($comCol);
+
       db()->exec('DELETE FROM high_earners'); /* replace-all: the list IS the upload */
       $ins = db()->prepare('INSERT INTO high_earners (acc, name, commission, station, by_user) VALUES (?,?,?,?,?)
                             ON DUPLICATE KEY UPDATE name=VALUES(name), commission=VALUES(commission), station=VALUES(station), by_user=VALUES(by_user)');
-      $n = 0;
+      $n = 0; $skipped = 0;
+      $bands = array('A' => 0, 'B' => 0, 'C' => 0, 'D' => 0, 'E' => 0);
       foreach ($rows as $raw) {
         $idx = row_index($raw);
         $acc = trim((string)pick($idx, array('AGENT ACC','Agent Account','account','acc','agentacc')));
         if ($acc === '') continue;
-        $com = (int)num(pick($idx, array('SA Commission','commission','sacommission','Commission Amount','amount')));
-        if ($com <= 50000) continue; /* below band E - not a priority */
+        $com = (int)num(isset($idx[$comKey]) ? $idx[$comKey] : 0);
+        if ($com <= he_floor()) { $skipped++; continue; } /* at or under band E's line - not a priority */
         $ins->execute(array($acc,
           trim((string)pick($idx, array('AgentName','Agent Name','name'))),
           $com,
           strtoupper(trim((string)pick($idx, array('SA STATION','Station','sastation','kituo','region')))),
           $u['username']));
+        $b = he_band_of($com);
+        if (isset($bands[$b])) $bands[$b]++;
         $n++;
       }
-      if (!$n) fail('No usable rows (need Agent Account + Commission above 50,000)');
-      audit($u['id'], 'high_earners_upload', $n . ' agents');
-      respond(array('ok' => true, 'count' => $n));
+      if (!$n) fail('No usable rows (need Agent Account + ' . $comCol . ' above ' . number_format(he_floor()) . ')');
+      /* which column it was banded on, so the screen can say so out loud */
+      setting_set('he_source_col', $comCol);
+      audit($u['id'], 'high_earners_upload', $n . ' agents from ' . $comCol);
+      respond(array('ok' => true, 'count' => $n, 'col' => $comCol,
+                    'skipped' => $skipped, 'bands' => $bands));
+    }
+
+    /* IS THE LIST STILL THIS MONTH'S? Read by the upload screen, which prints
+     * it above the button - the one question the office could not answer
+     * before, and the reason a September list could drive December's round. */
+    case 'high_earners_status': {
+      $u = require_auth(); require_manager($u);
+      respond(he_status());
     }
 
     /* ============ BDO SAVED PLACES (route dropdown) ============ */

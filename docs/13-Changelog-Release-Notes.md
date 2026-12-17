@@ -5,6 +5,52 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.12.0 — 2026-12-17 · The band was reading the wrong column
+
+**The high-earner list was banding agents on the dealer's share of the commission instead of
+the agent's own.** The office file carries both — `Total Commission`, what the agent earned,
+and `SA commission`, roughly a fifth of it — and the upload read the fifth. On the November
+file that put **nobody at all in LIST A, B or C** and only 338 agents on the whole list; read
+from the agent's own figure the same file gives **2 · 24 · 95 · 675 · 355 across A–E, 1,151
+agents**. A priority list whose top three bands are empty sends every BDO after the same
+crowd of D and E, which is exactly what the office had been seeing.
+
+- **The money column is now `Total Commission`**, with `SA Commission` still accepted for an
+  older file that has nothing else. The column is chosen **once, from the headers** — never
+  per row, or an agent with a blank cell would quietly be banded on a different measure from
+  the man above him. A blank cell is nought, and nought is off the list.
+- **The ladder is one definition** (`he_bands()`): A above 2M, B above 1M, C above 500K, D
+  above 100K, E above 50K — always *above*, so 50,000 exactly is not on the list. The upload,
+  the LIST pill on every agent row and the A–E filter on the agent list all read it from there
+  instead of keeping three copies of five numbers.
+- **The upload screen now says what the system is standing on**: how many agents, out of which
+  column, who uploaded it and when, and the A–E spread. Nothing anywhere used to say when the
+  list came in, which is how a September list could quietly drive December's round.
+- Two warnings in words, not colour alone: **"Older than this month"** when the list predates
+  the open month, and **"Check this — not one agent reached LIST A, B or C"**, which is the
+  fingerprint of the wrong column being read.
+
+### The picture PDFs run over as many pages as they need
+
+The **CRDB daily till contribution** with every agent named is a very tall picture. It was
+printed on one A4 — and it *fitted*, which is why nobody caught it: fitted at 0.23 of its drawn
+size, with the agent names at **six point**. Legible is not the same as present.
+
+- A picture now **says which way it belongs on the page** rather than it being guessed from the
+  shape of the canvas. These are wide tables; a long agent list underneath made the same table
+  "tall" and sent it down a portrait page 559 pt wide instead of across a landscape one at 806.
+- Laid out at the width of the page and **run over as many pages as its height takes**. The
+  December example: one page at 6 pt became **three landscape pages at 8.5 pt**, the type size
+  it was drawn to be read at.
+- **The letterhead is reprinted on every page**, and the column headings with it while the
+  pages are still inside the table they belong to. Pages are numbered.
+- **The cut is taken where the picture says it may be.** Each picture hands over the row
+  boundaries it drew, and a page ends at the last one that fits — so no agent's name is ever
+  sliced through the middle.
+- A picture that fits on one page is still one page, unchanged.
+
+---
+
 ## v2.11.3 — 2026-12-16 · Ring before you walk
 
 Each row on **My Visits** now carries the agent's phone number as a tap-to-call chip.

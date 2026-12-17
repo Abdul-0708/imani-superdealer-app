@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.11.3';
+  var APP_VERSION = '2.12.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -635,6 +635,22 @@
     'The OM has not uploaded a high-earner list yet.': 'OM bado hajapakia orodha ya wanaoingiza zaidi.',
     'Upload high earners': 'Pakia wanaoingiza zaidi',
     'high earners saved': 'wanaoingiza zaidi wamehifadhiwa',
+    /* the standing list, printed above the upload button (v2.12) */
+    'The list the system is using now': 'Orodha mfumo unayotumia sasa',
+    'No high-earner list in the system': 'Hakuna orodha ya wanaoingiza zaidi kwenye mfumo',
+    'Every agent reads LIST F and no BDO has a priority order until a file is uploaded here.':
+      'Kila wakala anasomeka LIST F na hakuna BDO mwenye mpangilio wa kipaumbele hadi faili lipakiwe hapa.',
+    'agents': 'mawakala',
+    'banded on': 'imepangwa kwa',
+    'column not recorded - uploaded before v2.12': 'safu haijarekodiwa - ilipakiwa kabla ya v2.12',
+    'biggest': 'kubwa zaidi',
+    'under 50K, left off': 'chini ya 50K, wameachwa',
+    'Check this': 'Angalia hili',
+    'Not one agent reached LIST A, B or C. That is what reading the dealer\'s share instead of the agent\'s TOTAL COMMISSION looks like - upload the file again and the bands will spread.':
+      'Hakuna wakala hata mmoja aliyefika LIST A, B au C. Hivyo ndivyo inavyoonekana ukisoma sehemu ya wakala mkuu badala ya TOTAL COMMISSION ya wakala mwenyewe - pakia faili tena na madaraja yatatawanyika.',
+    'Older than this month': 'Ni ya zamani kuliko mwezi huu',
+    'This list came in last month or earlier. The field is being sent after that month\'s money.':
+      'Orodha hii iliingia mwezi uliopita au mapema zaidi. Wafanyakazi wanapelekwa kufuata fedha za mwezi ule.',
     'Serve': 'Hudumia',
     'Serving receipt': 'Risiti ya kuhudumia',
     'Serving receipt photo': 'Picha ya risiti ya kuhudumia',
@@ -2498,10 +2514,14 @@
   /* Which high-earner list an agent belongs to. A..E are the OM's commission
    * bands; F means he is not on the list at all. Shown on EVERY agent list so a
    * BDO instantly sees who is worth the trip. */
-  function bandPill(band) {
+  function bandPill(band, count) {
     var b = band || 'F';
     var cls = (b === 'A' || b === 'B') ? 'fire' : (b === 'C' || b === 'D') ? 'gold' : (b === 'E' ? 'ok' : 'dim');
-    return '<span class="pill ' + cls + '" title="' + esc(t('High-earner list')) + ' ' + b + '">' + t('LIST') + ' ' + b + '</span>';
+    /* with a count it is a tally of the whole list rather than one agent's band;
+     * a nought band is dimmed so an empty LIST A cannot be mistaken for a full one */
+    if (count !== undefined && count !== null && !count) cls = 'dim';
+    return '<span class="pill ' + cls + '" title="' + esc(t('High-earner list')) + ' ' + b + '">' + t('LIST') + ' ' + b +
+      (count === undefined || count === null ? '' : ' <b>' + fmt(count) + '</b>') + '</span>';
   }
   /* TRANSACTION ACCELERATION on one agent: his Withdraw Target, what he has
    * done against it, and what is left. Green once he has done all of it. A
@@ -6284,13 +6304,15 @@
       var c = elById('mvCount'); if (c) c.textContent = fmt(n) + ' ' + t('shown');
     });
   }
-  function mvWhen(at) {
-    /* '2026-12-09 14:22:01' -> '9 Dec' - the day is what he remembers by */
+  function dayText(at, withYear) {
+    /* '2026-12-09 14:22:01' -> '9 Dec' - the day is what he remembers by. With
+     * the year where the question is HOW OLD this is rather than which day. */
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(at || ''));
     if (!m) return '';
     var M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return Number(m[3]) + ' ' + M[Number(m[2]) - 1];
+    return Number(m[3]) + ' ' + M[Number(m[2]) - 1] + (withYear ? ' ' + m[1] : '');
   }
+  function mvWhen(at) { return dayText(at); }
   /*
    * TICKING A VISIT FROM THIS PAGE (v2.11.1).
    *
@@ -6975,8 +6997,8 @@
       hint: 'The month\'s commission per agent, used to work out the release percentage. Kept per SA station.',
       cols: 'Agent Account, Agent Name, SA Commission, Served Status, SA Station.' },
     { k: 'highearners', label: 'High-earner list', icon: 'flame', scores: false,
-      hint: 'Ranks agents by commission into LIST A-E so every BDO chases the valuable ones first. Uploading REPLACES the previous list.',
-      cols: 'Agent Account, Agent Name, SA Commission, SA Station.' }
+      hint: 'Ranks agents by TOTAL COMMISSION - what the agent himself earned, not the dealer\'s share of it - into LIST A above 2M, B above 1M, C above 500K, D above 100K, E above 50K, so every BDO chases the valuable ones first. Anything at or under 50K is not on the list. Uploading REPLACES the previous list; upload the new file whenever the bank sends one.',
+      cols: 'Agent Account, Agent Name, Total Commission, SA Station. The monthly Hardware file carries all four - upload it as it comes.' }
   ];
   /*
    * ===================== THE PREPARED AGENT REPORT =====================
@@ -7277,20 +7299,25 @@
       cell(byKey['score'], yy, has ? score + '%' : '-', isTotal && has ? 'average' : '',
            isTotal || !has ? null : scb[0], isTotal ? ink : (has ? scb[1] : '#777777'));
     }
+    var brk = [];   /* row boundaries a PDF page may end on - see canvasPdf */
     offs.forEach(function (o, ix) {
       g.fillStyle = ix % 2 ? '#f6f8fb' : '#ffffff'; g.fillRect(0, y, W, RH);
       rowOf(o, y, false, false, shown[ix]);
       g.fillStyle = '#d5dbe6'; g.fillRect(M, y + RH - 2, W - 2 * M, 2);
       y += RH;
+      brk.push(y);
     });
     g.fillStyle = '#14213d'; g.fillRect(0, y, W, RH);
     rowOf(d.totals, y, true, false, totalScore);
     y += RH;
+    brk.push(y);
     if (vac) {
       g.fillStyle = '#eceff3'; g.fillRect(0, y, W, RH);
       rowOf(vac, y, false, true, null);
       y += RH;
+      brk.push(y);
     }
+    var tableEnd = y;
 
     /* key, the way it is printed under any office table */
     var ky = y + FOOT / 2, kx = M;
@@ -7311,6 +7338,8 @@
       : 'Float: no performance file yet';
     if (opts.reweighted) note = 'Scored by the weights chosen for this report, not the month\'s official weights. ' + note;
     text(note, W - M, ky, W - 2 * M - 1100, 30, '#555555', 'right', 600);
+    k.cv._wide = true;
+    k.cv._head = HEAD; k.cv._head2 = TH; k.cv._head2To = tableEnd; k.cv._breaks = brk;
     return k.cv;
   }
 
@@ -7410,17 +7439,21 @@
       }
       items.forEach(function (it) { moveCell(byKey[it.k], yy, it.k, o, p, isTotal); });
     }
+    var brk = [];   /* row boundaries a PDF page may end on - see canvasPdf */
     offs.forEach(function (o, ix) {
       g.fillStyle = ix % 2 ? '#f6f8fb' : '#ffffff'; g.fillRect(0, y, W, RH);
       rowOf(o, y, false);
       g.fillStyle = '#d5dbe6'; g.fillRect(M, y + RH - 2, W - 2 * M, 2);
       y += RH;
+      brk.push(y);
     });
     if (now.totals) {
       g.fillStyle = '#14213d'; g.fillRect(0, y, W, RH);
       rowOf(now.totals, y, true);
       y += RH;
+      brk.push(y);
     }
+    var tableEnd = y;
     var ky = y + FOOT / 2, kx = M;
     text('Key:', kx, ky, 120, 30, '#333333', 'left', 700);
     kx += 90;
@@ -7432,6 +7465,8 @@
     });
     text('Both sides are the figures as they stood when that day\'s CRDB file was uploaded. The score is the one each file was signed off with.',
          W - M, ky, W - 2 * M - 1500, 30, '#555555', 'right', 600);
+    k.cv._wide = true;
+    k.cv._head = HEAD; k.cv._head2 = TH; k.cv._head2To = tableEnd; k.cv._breaks = brk;
     return k.cv;
   }
 
@@ -7493,6 +7528,10 @@
      */
     if (W * H > 16000000) return null;
     var k = picKit(W, H), g = k.g, text = k.text, font = k.font;
+    /* WHERE A PDF PAGE MAY END. Every row boundary this picture draws is
+     * collected as it goes, so canvasPdf cuts between rows and never through a
+     * name. Costs an array of numbers and saves the office a sliced agent. */
+    var brk = [];
     var byKey = {}; cols.forEach(function (c) { byKey[c.k] = c; });
     /* HOW MANY DID NOTHING, counted here from the rows actually being drawn
      * and in the mode they are drawn in. Handed the number by a caller, the
@@ -7567,6 +7606,7 @@
       }
       g.fillStyle = '#d5dbe6'; g.fillRect(M, y + RH - 2, W - 2 * M, 2);
       y += RH;
+      brk.push(y);
     });
     g.fillStyle = '#14213d'; g.fillRect(0, y, W, RH);
     text('TOTAL', byKey['pos'].x + 16, y + RH / 2 - 14, byKey['pos'].w - 24, 46, '#ffffff', 'left', 800);
@@ -7590,6 +7630,8 @@
       cellNum(byKey['days'], y, '', '', null, '#ffffff');
     }
     y += RH;
+    brk.push(y);
+    var tableEnd = y;   /* past here a page is agent names, not table rows */
 
     /*
      * ===== AND EVERY AGENT, BY NAME =====
@@ -7601,12 +7643,14 @@
      * first-timers marked so the campaign can be read off the same sheet.
      */
     if (named.length) {
+      brk.push(y);
       text('WHO THEY SERVED', M, y + 56, W - 2 * M - 800, 44, '#14213d', 'left', 800);
       text('Every agent the bank\'s file shows each till serving on this day, biggest first.',
            W - M, y + 56, 790, 28, '#555555', 'right', 600);
       y += 110;
       named.forEach(function (o) {
         var list = o.dayAgents || [];
+        brk.push(y);
         /* the till's own band: who holds it, and what the list below adds to */
         g.fillStyle = '#14213d'; g.fillRect(M, y, W - 2 * M, ABAND);
         text(String(o.pos) + (o.label ? '  \u00b7  ' + o.label : ''), M + 22, y + ABAND / 2 - 15,
@@ -7619,6 +7663,10 @@
         y += ABAND;
         var colW = (W - 2 * M) / AGC;
         var lines = Math.ceil(list.length / AGC);
+        /* a long till runs past one page on its own, so every row of names is
+         * offered as a cut too - the three columns are read downwards and all
+         * three cut at the same line */
+        for (var li = 1; li < lines; li++) brk.push(y + li * AROW);
         list.forEach(function (ag, ix) {
           /* down the first column, then the second - a list is read downwards */
           var ci = Math.floor(ix / lines), ri = ix % lines;
@@ -7635,6 +7683,7 @@
           text(fmt(ag.value), cx + colW - 32, cy + AROW / 2, moneyW, 28, '#111111', 'right', 800, 16);
         });
         y += lines * AROW + APAD;
+        brk.push(y);
       });
     }
 
@@ -7647,6 +7696,14 @@
       ? 'One day only, from the bank\'s own daily file.'
       : 'Month to date, from the bank\'s own daily file.',
       W - M, ky, 650, 30, '#555555', 'right', 600);
+    /* what a multi-page PDF of this picture reprints at the top of page two
+     * and after: the letterhead always, the column headings only while the
+     * pages are still inside the table those headings belong to */
+    k.cv._wide = true;   /* a wide table, whatever the agent list does to its height */
+    k.cv._head = HEAD;
+    k.cv._head2 = TH;
+    k.cv._head2To = tableEnd;
+    k.cv._breaks = brk;
     return k.cv;
   }
 
@@ -7675,16 +7732,103 @@
       setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
     }, 'image/png');
   }
+  /*
+   * THE PDF: ONE PICTURE, AS MANY PAGES AS IT TAKES (v2.12).
+   *
+   * A day's till contribution with every agent named is a very tall picture.
+   * Squeezed onto a single A4 it came out at a tenth of its drawn size - the
+   * figures were all there and nobody could read one of them, which is the
+   * same as not having them. So when the picture will not fit, it is laid out
+   * at the WIDTH of the page - the size it was drawn to be read at - and cut
+   * down its height across as many pages as that takes. A picture that does
+   * fit is still one centred page, exactly as before.
+   *
+   * Two things make the result a document rather than a pile of strips:
+   *
+   *   - THE LETTERHEAD IS REPRINTED at the top of every page after the first,
+   *     and the column headings with it while the pages are still inside the
+   *     table they belong to. A sheet of figures with no title and no headings
+   *     is a sheet of numbers, and these go into board papers.
+   *   - THE CUT IS TAKEN WHERE THE PICTURE SAYS IT MAY BE. A picture hands
+   *     over the row boundaries it drew (cv._breaks); the page ends at the last
+   *     one that fits, so a name is never sliced through the middle. A picture
+   *     that nominates none is cut square, which is no worse than today.
+   */
   function canvasPdf(cv, name) {
     if (!pdfReady()) return;
-    /* A4, turned the way the picture is, and the picture fitted inside a small
-     * margin - a paper size everybody's printer already has */
-    var wide = cv.width >= cv.height * 1.1;
+    /*
+     * WHICH WAY UP, and the trap in guessing it from the shape of the canvas.
+     *
+     * These pictures are WIDE TABLES - eight or nine columns that have to be
+     * read across. The shape of the canvas says nothing about that, because a
+     * long list of agent names underneath makes the very same table "tall",
+     * and a tall canvas used to be printed down a portrait page. It fitted,
+     * which is exactly why nobody caught it: portrait is 559pt wide against
+     * landscape's 806, so a 2,460px picture came out at 0.23 of its drawn size
+     * and the agent names printed at six point. Legible is not the same as
+     * present. So a picture now SAYS which way it belongs (cv._wide) and the
+     * guess is only the fallback.
+     */
+    var wide = cv._wide === undefined ? cv.width >= cv.height * 1.1 : !!cv._wide;
     var pw = wide ? 842 : 595, ph = wide ? 595 : 842, m = 18;
     var sw = pw - 2 * m, sh = sw * cv.height / cv.width;
-    if (sh > ph - 2 * m) { sh = ph - 2 * m; sw = sh * cv.width / cv.height; }
     var pdf = new window.jspdf.jsPDF({ orientation: wide ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' });
-    pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', (pw - sw) / 2, (ph - sh) / 2, sw, sh);
+    if (sh <= ph - 2 * m) {
+      pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', (pw - sw) / 2, (ph - sh) / 2, sw, sh);
+      pdf.save(name + '.pdf');
+      return;
+    }
+
+    var scale = sw / cv.width;                      /* points per source pixel */
+    var foot = 16;                                  /* room for "Page 2 of 5" */
+    var avail = ph - 2 * m - foot;                  /* points of page a slice may use */
+    var pageSrc = avail / scale;                    /* and that in source pixels */
+    /* the strips reprinted on later pages: the letterhead always, the column
+     * headings only while the pages are still inside the table. A heading that
+     * would eat half the page is not reprinted at all - better a bare page of
+     * rows than two lines of rows under a heading. */
+    var head = Math.max(0, Math.min(Number(cv._head) || 0, cv.height));
+    var head2 = Math.max(0, Number(cv._head2) || 0);
+    var head2To = Math.max(0, Number(cv._head2To) || 0);
+    if ((head + head2) * scale > avail * 0.5) { head2 = 0; head2To = 0; }
+    if (head * scale > avail * 0.5) head = 0;
+    var breaks = (cv._breaks || []).slice().sort(function (a, b) { return a - b; });
+
+    /* where each page starts and ends in the source picture */
+    var pages = [], y = 0, guard = 0;
+    while (y < cv.height && guard++ < 400) {
+      var room = pageSrc - (y > 0 ? head + (y < head2To ? head2 : 0) : 0);
+      var end = y + room, best = 0;
+      if (end >= cv.height) {
+        end = cv.height;
+      } else {
+        for (var i = 0; i < breaks.length; i++) {
+          if (breaks[i] > y + room) break;
+          if (breaks[i] > y) best = breaks[i];
+        }
+        if (best > y) end = best;
+      }
+      if (end <= y) break;                          /* never loop on a nothing slice */
+      pages.push([y, end]);
+      y = end;
+    }
+
+    var cut = document.createElement('canvas'), cg = cut.getContext('2d');
+    pages.forEach(function (pg, ix) {
+      if (ix) pdf.addPage();
+      var h1 = ix ? head : 0;
+      var h2 = (ix && head2 && pg[0] < head2To) ? head2 : 0;
+      var bodyH = pg[1] - pg[0];
+      cut.width = cv.width; cut.height = h1 + h2 + bodyH;
+      cg.fillStyle = '#ffffff'; cg.fillRect(0, 0, cut.width, cut.height);
+      if (h1) cg.drawImage(cv, 0, 0, cv.width, h1, 0, 0, cv.width, h1);
+      if (h2) cg.drawImage(cv, 0, head, cv.width, h2, 0, h1, cv.width, h2);
+      cg.drawImage(cv, 0, pg[0], cv.width, bodyH, 0, h1 + h2, cv.width, bodyH);
+      pdf.addImage(cut.toDataURL('image/jpeg', 0.92), 'JPEG', m, m, sw, cut.height * scale);
+      /* numbered, because a board paper gets put down and picked up again */
+      pdf.setFontSize(8); pdf.setTextColor(120);
+      pdf.text('Page ' + (ix + 1) + ' of ' + pages.length, pw - m, ph - 7, { align: 'right' });
+    });
     pdf.save(name + '.pdf');
   }
   function scorecardXlsx(d) {
@@ -7873,6 +8017,12 @@
       '<p class="note" style="margin:6px 0 0">' + esc(t(def.hint)) + '</p>' +
       '<p class="note" style="margin:6px 0 0"><b>' + t('Columns') + ':</b> ' + esc(def.cols) + '</p></div>' +
 
+      /* WHAT IS IN THE SYSTEM NOW - printed above the button, because the one
+       * question the office could not answer was how old the standing list is */
+      (def.k === 'highearners'
+        ? '<div id="heStat" style="margin-top:10px"><span class="note">' + t('Loading') + '...</span></div>'
+        : '') +
+
       '<div class="row" style="margin-top:10px">' +
       '<div class="field"><label>' + t('Month') + '</label><input id="upMonth" type="month" value="' + esc(state.openMonth || curMonth()) + '"></div>' +
       (def.k === 'performance' ? '<div class="field"><label>' + t('Week') + '</label><input id="upWeek" maxlength="40" placeholder="e.g. W1"></div>' : '') +
@@ -7894,6 +8044,62 @@
       '<div id="upResult" class="note" style="margin-top:12px"></div>' +
       '<div class="row" style="margin-top:6px"><button class="ghost mini" data-action="upClear">' + t('Clear result') + '</button></div>' +
       '</div>';
+    if (def.k === 'highearners') heStatusLoad();
+  }
+  /*
+   * ===================== THE STANDING HIGH-EARNER LIST (v2.12) =====================
+   *
+   * The bands decide which agents the whole field chases first, and the list is
+   * replaced by hand - so nothing stopped a September list from quietly driving
+   * December's round, and no screen said when it came in. This is that answer,
+   * printed above the upload button: how many agents, out of which column of
+   * the file, who uploaded it, and how they fell across A to E.
+   *
+   * THE SPREAD IS THE CHECK. An empty A, B and C over a thousand agents is not
+   * a quiet month - it is the dealer's fifth of the commission being read in
+   * place of the agent's own figure, which is how this list was built until
+   * now. The screen says so in words rather than leaving the OM to notice.
+   */
+  function heStatusLoad() {
+    api('high_earners_status').then(function (d) {
+      state._heStat = d;
+      var b = elById('heStat'); if (b) b.innerHTML = heStatusHtml(d);
+    }, function (e) {
+      var b = elById('heStat'); if (b) b.innerHTML = '<span class="note">' + esc(e.message) + '</span>';
+    });
+  }
+  function heStatusHtml(d) {
+    if (!d || !d.count) {
+      return '<div class="panel" style="margin:0;border-color:var(--bad)">' +
+        '<b>' + svg('flame') + ' ' + t('No high-earner list in the system') + '</b>' +
+        '<p class="note" style="margin:6px 0 0">' +
+        t('Every agent reads LIST F and no BDO has a priority order until a file is uploaded here.') +
+        '</p></div>';
+    }
+    var B = d.bands || {};
+    var chips = ['A', 'B', 'C', 'D', 'E'].map(function (k) { return bandPill(k, Number(B[k]) || 0); }).join(' ');
+    var topBare = !(Number(B.A) || Number(B.B) || Number(B.C));
+    var warn = '';
+    if (topBare) {
+      /* the diagnosis, not just the symptom */
+      warn += '<p class="note" style="margin:8px 0 0"><span class="pill bad">' + t('Check this') + '</span> ' +
+        t('Not one agent reached LIST A, B or C. That is what reading the dealer\'s share instead of the agent\'s TOTAL COMMISSION looks like - upload the file again and the bands will spread.') + '</p>';
+    }
+    if (d.stale) {
+      warn += '<p class="note" style="margin:8px 0 0"><span class="pill fire">' + t('Older than this month') + '</span> ' +
+        t('This list came in last month or earlier. The field is being sent after that month\'s money.') + '</p>';
+    }
+    return '<div class="panel" style="margin:0;border-color:' + (topBare || d.stale ? 'var(--fire2)' : 'var(--line)') + '">' +
+      '<b>' + svg('flame') + ' ' + t('The list the system is using now') + '</b>' +
+      '<div class="kchips" style="margin:8px 0 0">' +
+        '<span class="pill ok">' + fmt(d.count) + ' ' + t('agents') + '</span>' +
+        '<span class="pill' + (/total/i.test(d.col || '') ? ' ok' : ' fire') + '">' +
+          (d.col ? t('banded on') + ' ' + esc(d.col) : t('column not recorded - uploaded before v2.12')) + '</span>' +
+        '<span class="pill dim">' + (d.by ? esc(d.by) + ' \u00b7 ' : '') + esc(dayText(d.at, true) || '-') + '</span>' +
+        '<span class="pill dim">' + t('biggest') + ' ' + fmt(Math.round(d.top || 0)) + '</span>' +
+      '</div>' +
+      '<div class="kchips" style="margin:8px 0 0">' + chips + '</div>' +
+      warn + '</div>';
   }
   function readExcel(fileInput, cb) {
     var f = fileInput.files && fileInput.files[0];
@@ -7926,9 +8132,16 @@
       if (kind === 'highearners') {
         api('high_earners_upload', { body: { rows: rows } })
           .then(function (d) {
-            box.innerHTML = '<span class="pill ok">' + d.count + ' ' + t('high earners saved') + '</span> ' +
-              t('BDOs now see the not-served ones on their priority list.');
-            toast(d.count + ' ' + t('high earners saved'), 'ok');
+            var B = d.bands || {};
+            box.innerHTML = '<span class="pill ok">' + fmt(d.count) + ' ' + t('high earners saved') + '</span> ' +
+              '<span class="pill dim">' + t('banded on') + ' ' + esc(d.col || '') + '</span> ' +
+              (d.skipped ? '<span class="pill dim">' + fmt(d.skipped) + ' ' + t('under 50K, left off') + '</span> ' : '') +
+              '<div class="kchips" style="margin:8px 0 0">' +
+              ['A', 'B', 'C', 'D', 'E'].map(function (k) { return bandPill(k, Number(B[k]) || 0); }).join(' ') +
+              '</div><p class="note" style="margin:6px 0 0">' +
+              t('BDOs now see the not-served ones on their priority list.') + '</p>';
+            toast(fmt(d.count) + ' ' + t('high earners saved'), 'ok');
+            heStatusLoad();   /* the standing list above is now this file */
           })
           .catch(function (e) { box.innerHTML = '<span class="err">' + esc(e.message) + '</span>'; });
         return;

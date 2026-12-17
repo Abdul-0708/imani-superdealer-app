@@ -245,6 +245,42 @@ jobs:
           curl -sf -b /tmp/jj "http://127.0.0.1:8080/api.php?action=my_visits" | grep -q '"served":true'
           echo "an undone tick is gone, and the row reads his status"
 
+          # ---------- THE HIGH-EARNER BANDS (v2.12) ----------
+          # The office file carries TWO commission columns: what the agent
+          # earned and the dealer's fifth of it. The band is a statement about
+          # the agent, so it must be read from TOTAL COMMISSION - and the proof
+          # is a file where the two columns would give different answers.
+          printf '%s' '{"rows":[{"AGENT ACC":"CI-HE-A","AgentName":"CI BAND A","SA STATION":"ARUSHA","Total Commission":5700000,"SA commission":1140000},{"AGENT ACC":"CI-HE-C","AgentName":"CI BAND C","SA STATION":"ARUSHA","Total Commission":600000,"SA commission":120000},{"AGENT ACC":"CI-HE-E","AgentName":"CI BAND E","SA STATION":"SINGIDA","Total Commission":60000,"SA commission":12000},{"AGENT ACC":"CI-HE-OFF","AgentName":"CI OFF LIST","SA STATION":"SINGIDA","Total Commission":50000,"SA commission":10000}]}' > /tmp/he.json
+          curl -sf -b /tmp/cj -H "Content-Type: application/json" -H "X-Requested-With: imani" \
+            -d @/tmp/he.json "http://127.0.0.1:8080/api.php?action=high_earners_upload" > /tmp/heu.json
+          cat /tmp/heu.json
+          grep -q '"col":"Total Commission"' /tmp/heu.json
+          grep -q '"count":3' /tmp/heu.json
+          # 50,000 exactly is ON the line, and the line reads ABOVE - so he is off
+          grep -q '"skipped":1' /tmp/heu.json
+          # read from the dealer's fifth these would be B, D and nothing at all
+          grep -q '"bands":{"A":1,"B":0,"C":1,"D":0,"E":1}' /tmp/heu.json
+          # the figure STORED is the agent's own, not the fifth
+          test "$($MYQ -N -e "SELECT commission FROM high_earners WHERE acc='CI-HE-C'")" = "600000"
+          test "$($MYQ -N -e "SELECT COUNT(*) FROM high_earners WHERE acc='CI-HE-OFF'")" = "0"
+
+          # and the screen can say how old the standing list is and what built it
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=high_earners_status" > /tmp/hes.json
+          cat /tmp/hes.json
+          grep -q '"count":3' /tmp/hes.json
+          grep -q '"col":"Total Commission"' /tmp/hes.json
+          grep -q '"bands":{"A":1,"B":0,"C":1,"D":0,"E":1}' /tmp/hes.json
+          grep -q '"stale":false' /tmp/hes.json
+
+          # the band drawn on an agent and the A..E filter read the SAME ladder
+          $MYQ -e "INSERT INTO agents (acc,name,branch,station) VALUES \
+                   ('CI-HE-A','CI BAND A','HYDOM','ARUSHA'),('CI-HE-C','CI BAND C','HYDOM','ARUSHA');"
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=agents&fband=A" > /tmp/fa.json
+          grep -q 'CI BAND A' /tmp/fa.json
+          if grep -q 'CI BAND C' /tmp/fa.json; then echo 'band A filter let a band C agent through'; exit 1; fi
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=agents&fband=C" | grep -q 'CI BAND C'
+          echo "high earners band on TOTAL commission, and the list says how old it is"
+
           # ---------- THE OFFICE'S OWN COPY (v2.7) ----------
           # A BACKUP NOBODY HAS RESTORED IS NOT A BACKUP, so this does not
           # check that a file downloads - it puts the database copy back into

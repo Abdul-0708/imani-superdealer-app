@@ -10,7 +10,7 @@ date_default_timezone_set('Africa/Dar_es_Salaam');
 /* Bumped with every release. The browser compares it against its own copy and
  * warns loudly if only SOME files were uploaded (the classic half-deploy that
  * makes buttons mysteriously stop working). */
-define('APP_VERSION', '2.11.3');
+define('APP_VERSION', '2.12.0');
 ini_set('display_errors', '0');
 
 function respond($data, $status = 200) {
@@ -3108,15 +3108,37 @@ function erase_bdo_data($bdo, $scope) {
 /* ---------- high-earner bands (A..E, else F) ----------
  * The OM's commission list drives priority. Every agent list shows which band
  * an agent belongs to so a BDO instantly sees who is worth the trip. Agents
- * that are not on the list at all read LIST F. */
+ * that are not on the list at all read LIST F.
+ *
+ * THE LADDER, ONE DEFINITION (v2.12). ABOVE 2M is A, ABOVE 1M is B, ABOVE 500K
+ * is C, ABOVE 100K is D, ABOVE 50K is E - always ABOVE, so a figure exactly on
+ * a line belongs to the band below it, and 50,000 itself is not on the list at
+ * all. The upload, the band drawn on every agent row and the A..E filter on
+ * the agent list all read it from here: three copies of five numbers is three
+ * chances for the office to be shown a band the filter disagrees with. */
+function he_bands() {
+  return array(
+    array('b' => 'A', 'min' => 2000000, 'max' => null),
+    array('b' => 'B', 'min' => 1000000, 'max' => 2000000),
+    array('b' => 'C', 'min' => 500000,  'max' => 1000000),
+    array('b' => 'D', 'min' => 100000,  'max' => 500000),
+    array('b' => 'E', 'min' => 50000,   'max' => 100000)
+  );
+}
+/* The floor of the list: anything at or under this is not a priority at all. */
+function he_floor() { $b = he_bands(); return (float)$b[count($b) - 1]['min']; }
+function he_band_of($commission) {
+  $c = (float)$commission;
+  foreach (he_bands() as $r) if ($c > $r['min']) return $r['b'];
+  return 'F';
+}
 function he_band_map() {
   static $map = null;
   if ($map !== null) return $map;
   $map = array();
   try {
     foreach (db()->query('SELECT acc, commission FROM high_earners')->fetchAll() as $r) {
-      $c = (float)$r['commission'];
-      $map[$r['acc']] = $c > 2000000 ? 'A' : ($c > 1000000 ? 'B' : ($c > 500000 ? 'C' : ($c > 100000 ? 'D' : 'E')));
+      $map[$r['acc']] = he_band_of($r['commission']);
     }
   } catch (Exception $e) { /* table not created yet */ }
   return $map;
@@ -3124,6 +3146,38 @@ function he_band_map() {
 function he_band($acc) {
   $m = he_band_map();
   return isset($m[$acc]) ? $m[$acc] : 'F';
+}
+
+/*
+ * IS THIS LIST STILL THIS MONTH'S? (v2.12)
+ *
+ * The bands decide which agents every BDO chases first, and the list is
+ * replaced by hand - so a list uploaded in September quietly sends the whole
+ * field after September's money. Nothing on any screen used to say when it
+ * came in, which is exactly how a stale list survives. This is what the upload
+ * screen prints above the button: how many agents, from which column of the
+ * file, who uploaded it and when, and how they fell across A..E. An empty
+ * A, B and C is the giveaway that the wrong column was read.
+ */
+function he_status() {
+  $out = array('count' => 0, 'at' => '', 'by' => '', 'month' => '', 'col' => '',
+               'bands' => array('A' => 0, 'B' => 0, 'C' => 0, 'D' => 0, 'E' => 0),
+               'top' => 0, 'sum' => 0, 'stale' => false);
+  try {
+    $r = db()->query('SELECT COUNT(*) n, MAX(at) at, MAX(commission) top, SUM(commission) sum FROM high_earners')->fetch();
+    $out['count'] = (int)$r['n'];
+    if (!$out['count']) return $out;
+    $out['at'] = (string)$r['at'];
+    $out['top'] = (float)$r['top'];
+    $out['sum'] = (float)$r['sum'];
+    $out['month'] = substr($out['at'], 0, 7);
+    $out['stale'] = $out['month'] !== '' && $out['month'] !== open_month();
+    $l = db()->query('SELECT by_user FROM high_earners ORDER BY at DESC, id DESC LIMIT 1')->fetch();
+    if ($l) $out['by'] = (string)$l['by_user'];
+    $out['col'] = (string)setting_get('he_source_col', '');
+    foreach (he_band_map() as $b) if (isset($out['bands'][$b])) $out['bands'][$b]++;
+  } catch (Exception $e) { /* table not created yet */ }
+  return $out;
 }
 
 /* Field users (BDOs) work ONE region. The OM may still inspect any station. */
