@@ -281,6 +281,78 @@ jobs:
           curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=agents&fband=C" | grep -q 'CI BAND C'
           echo "high earners band on TOTAL commission, and the list says how old it is"
 
+          # ---------- ACTIVENESS IS A NET, FOR THE OFFICER TOO (v2.13) ----------
+          # The BDO Performance Report has printed three activeness columns all
+          # along - INACTIVE TO ACTIVE, ACTIVE TO INACTIVE, NET ACTIVE - and the
+          # SCORE beside them read only the first. A man who woke 2 while 3 of
+          # his agents went silent scored as though he had gained 2.
+          #
+          # john holds CI-JOHN. Five agents in it, a performance file row for
+          # each, and then the bank's own two activeness columns on those rows.
+          $MYQ -e "INSERT INTO agents (acc,name,branch,station,act_current) VALUES \
+                   ('CI-NET-1','CI NET ONE','CI-JOHN','ARUSHA','ACTIVE'), \
+                   ('CI-NET-2','CI NET TWO','CI-JOHN','ARUSHA','ACTIVE'), \
+                   ('CI-NET-3','CI NET THREE','CI-JOHN','ARUSHA','INACTIVE'), \
+                   ('CI-NET-4','CI NET FOUR','CI-JOHN','ARUSHA','INACTIVE'), \
+                   ('CI-NET-5','CI NET FIVE','CI-JOHN','ARUSHA','INACTIVE');"
+          printf '%s' '{"mode":"performance","month":"'"$MM"'","week":"CI net","rows":[
+            {"AGENT ACC":"CI-NET-1","Agent Name":"CI NET ONE","Branch":"CI-JOHN","Served Status":"NO"},
+            {"AGENT ACC":"CI-NET-2","Agent Name":"CI NET TWO","Branch":"CI-JOHN","Served Status":"NO"},
+            {"AGENT ACC":"CI-NET-3","Agent Name":"CI NET THREE","Branch":"CI-JOHN","Served Status":"NO"},
+            {"AGENT ACC":"CI-NET-4","Agent Name":"CI NET FOUR","Branch":"CI-JOHN","Served Status":"NO"},
+            {"AGENT ACC":"CI-NET-5","Agent Name":"CI NET FIVE","Branch":"CI-JOHN","Served Status":"NO"}]}' > /tmp/net.json
+          curl -sf -b /tmp/cj -H "Content-Type: application/json" -H "X-Requested-With: imani" \
+            --data-binary @/tmp/net.json \
+            "http://127.0.0.1:8080/api.php?action=upload_weekly" > /tmp/netup.json
+          UP=$($MYQ -N -e "SELECT id FROM uploads WHERE month='$MM' AND kind='performance' ORDER BY final DESC, id DESC LIMIT 1;")
+          # two came back to life, three went silent
+          $MYQ -e "UPDATE service_history s JOIN agents a ON a.id=s.agent_id \
+                   SET s.act_prev='INACTIVE', s.act_cur='ACTIVE' \
+                   WHERE s.upload_id=$UP AND a.acc IN ('CI-NET-1','CI-NET-2');"
+          $MYQ -e "UPDATE service_history s JOIN agents a ON a.id=s.agent_id \
+                   SET s.act_prev='ACTIVE', s.act_cur='INACTIVE' \
+                   WHERE s.upload_id=$UP AND a.acc IN ('CI-NET-3','CI-NET-4','CI-NET-5');"
+          # the two he woke, in the ledger, where a wake always lands
+          $MYQ -e "INSERT INTO agent_month_kpi (month,agent_id,kpi,bdo,source) \
+                   SELECT '$MM', id, 'active', 'john', 'bdo' FROM agents WHERE acc IN ('CI-NET-1','CI-NET-2');"
+          # activeness is the ONLY KPI carrying a target, so his weighted score
+          # is his activeness and nothing else is in the way of reading it
+          $MYQ -e "INSERT INTO bdo_targets (month,bdo,activeness_target,activeness_w) \
+                   VALUES ('$MM','john',10,20) \
+                   ON DUPLICATE KEY UPDATE activeness_target=10, activeness_w=20, serving_target=0, \
+                   float_target=0, visits_target=0, apk_target=0, base_target=0, accel_target=0;"
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=bdo_detail&bdo=john&month=$MM" > /tmp/nd1.json
+          cat /tmp/nd1.json
+          # 2 woken less 3 fallen asleep = -1 against a target of 10, and both
+          # halves ride along so the officer can check the arithmetic
+          grep -qE '"actual":-1(\.0)?,"target":10(\.0)?,"weight":20,"pct":-10(\.0)?,"waked":2,"lost":3' /tmp/nd1.json
+          # going backwards COSTS him: not floored at the 2 he woke
+          grep -qE '"score":-10(\.0)?,"flag":"red"' /tmp/nd1.json
+          # and the report's own ACTIVE TO INACTIVE column says the same 3, so
+          # the score and the column printed beside it cannot disagree
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=branch_scorecard&month=$MM" > /tmp/nsc.json
+          grep -q '"woken":2,"lost":3' /tmp/nsc.json
+
+          # A file from before the activeness columns existed carries neither,
+          # and nought read from it would say "nobody fell asleep" when the
+          # truth is "the file cannot tell". Then the agent's own stored
+          # transition is the authority - and a man the BDO WOKE this month is
+          # never also counted as lost by the man who woke him.
+          $MYQ -e "UPDATE service_history SET act_prev='', act_cur='' WHERE upload_id=$UP;"
+          $MYQ -e "UPDATE agents SET act_prev='ACTIVE', act_current='INACTIVE' \
+                   WHERE acc IN ('CI-NET-3','CI-NET-4','CI-NET-5');"
+          $MYQ -e "INSERT INTO agent_month_kpi (month,agent_id,kpi,bdo,source) \
+                   SELECT '$MM', id, 'active', 'john', 'bdo' FROM agents WHERE acc='CI-NET-5';"
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=bdo_detail&bdo=john&month=$MM" > /tmp/nd2.json
+          cat /tmp/nd2.json
+          # three woken now, and only two counted asleep: CI-NET-5 reads ACTIVE
+          # TO INACTIVE in the agents table, but he woke him, so he keeps him
+          grep -qE '"actual":1(\.0)?,"target":10(\.0)?,"weight":20,"pct":10(\.0)?,"waked":3,"lost":2' /tmp/nd2.json
+          grep -qE '"score":10(\.0)?,"flag":"red"' /tmp/nd2.json
+          curl -sf -b /tmp/cj "http://127.0.0.1:8080/api.php?action=branch_scorecard&month=$MM" > /tmp/nsc2.json
+          grep -q '"woken":3,"lost":2' /tmp/nsc2.json
+          echo "activeness scores on NET ACTIVE, the figure the report prints beside it"
+
           # ---------- THE OFFICE'S OWN COPY (v2.7) ----------
           # A BACKUP NOBODY HAS RESTORED IS NOT A BACKUP, so this does not
           # check that a file downloads - it puts the database copy back into

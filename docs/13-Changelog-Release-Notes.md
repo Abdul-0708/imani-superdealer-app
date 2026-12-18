@@ -5,6 +5,44 @@ Versioning: semantic-ish (feature releases bump minor). Update this file with ev
 
 ---
 
+## v2.13.0 — 2026-12-18 · Activeness is a net, for the officer too
+
+**A BDO was scored on the agents he woke and never on the ones that fell asleep on him.** The
+BDO Performance Report has printed all three figures side by side for months — INACTIVE TO
+ACTIVE, ACTIVE TO INACTIVE, NET ACTIVE — so the office could already *see* the loss. The SCORE
+column beside them was the only thing in the room reading the first column and ignoring the
+middle one. A man who woke 2 while 8 of his agents went silent scored as though he had gained
+two.
+
+The **office** has been scored on the net all along: waked minus slept, negative and all. This
+is that same rule, applied to the officer.
+
+- **Activeness now scores on NET ACTIVE** — what he woke and recruited, less what fell asleep
+  on his round. One definition (`bdo_net_active()`), applied at every door into an officer's
+  actuals, so his score panel, the OM's month-by-month grid, the report card and the workbook
+  cannot report three different activeness figures for the same man.
+- **His round, and nothing else.** An agent can only fall asleep on the officer who holds him:
+  the branches he holds, or the base list he was given before the branch rules. An officer with
+  neither — the activeness specialist works the whole office rather than a round — has nothing
+  that can fall asleep on him, so nothing is taken off him.
+- **Read exactly as the report reads it**: the performance file's own previous-month and
+  this-month columns, the same two the ACTIVE TO INACTIVE column is drawn from, so the score and
+  the column printed beside it cannot contradict each other on the same page. Where a file
+  carries no activeness columns, the agent's own stored transition answers instead — and an
+  agent the officer **woke** this month is never also counted as lost by the man who woke him.
+- **Going backwards costs him.** The net is not floored at nought: a round that lost more than
+  it woke scores below nothing and pulls his weighted average down, rather than merely failing
+  to add to it. The screens have drawn that case as **GOING BACKWARDS** since v2.0; now there is
+  something to draw.
+- **Both halves are shown, never just the answer.** His KPI bar now reads `-6 / 20` with
+  `2 woken − 8 slept` under it. A bare minus six is a number he cannot check, and the one he
+  will argue about.
+- On the report picture the activeness **weight moved onto the NET ACTIVE column**, because the
+  net is what the score is made of; the two columns either side of it are labelled as its halves
+  rather than as "not scored". The footer says in full what the SCORE column did with them.
+
+---
+
 ## v2.12.0 — 2026-12-17 · The band was reading the wrong column
 
 **The high-earner list was banding agents on the dealer's share of the commission instead of

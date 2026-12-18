@@ -10,7 +10,7 @@ date_default_timezone_set('Africa/Dar_es_Salaam');
 /* Bumped with every release. The browser compares it against its own copy and
  * warns loudly if only SOME files were uploaded (the classic half-deploy that
  * makes buttons mysteriously stop working). */
-define('APP_VERSION', '2.12.0');
+define('APP_VERSION', '2.13.0');
 ini_set('display_errors', '0');
 
 function respond($data, $status = 200) {
@@ -2783,10 +2783,112 @@ function base_start_default($month, $bdo) {
   $r = $q->fetch();
   return $r ? (int)$r['c'] : 0;
 }
+/*
+ * ============== AGENTS THAT FELL ASLEEP ON HIS ROUND THIS MONTH ==============
+ *
+ * Waking agents was only ever half of activeness. The same month also puts
+ * agents to sleep, and the officer's score counted only the ones he woke: a
+ * man who woke 5 while 18 of his agents went silent scored as though he had
+ * gained 5. The BDO Performance Report beside that score has printed all
+ * three figures for months - INACTIVE TO ACTIVE, ACTIVE TO INACTIVE, NET
+ * ACTIVE - so the office could already SEE the loss. The score was the only
+ * thing in the room ignoring the middle column.
+ *
+ * The OFFICE has been scored on the net all along (combined_performance:
+ * waked minus slept, negative and all). This is that same rule, applied to
+ * the officer, counted on HIS round.
+ *
+ * HIS ROUND, AND NOTHING ELSE. An agent can only fall asleep on the officer
+ * who holds him: the branches he holds under the October 2026 rules, or the
+ * base list he was given before them. An officer with neither - the activeness
+ * specialist works the whole office rather than a round - has nothing that can
+ * fall asleep ON him, so the answer is nought, never a number borrowed from
+ * the office total.
+ *
+ * READ EXACTLY AS THE REPORT READS IT, or the score and the column printed
+ * beside it would contradict each other on the same page: the performance
+ * file's own previous-month and this-month columns first, the bank's reading,
+ * the same two columns scorecard_build() draws the ACTIVE TO INACTIVE figure
+ * from; and only where that file carries no activeness columns does it fall
+ * back to the agent's stored transition - where, as there, an agent WOKEN
+ * this month is not also counted as lost by the man who woke him.
+ */
+function bdo_lost_count($month, $bdo) {
+  /* one answer per officer per request: the base screen asks for his actuals
+   * twice over (shown and if-cleared) and the loss is the same both times -
+   * a flag is a claim under query, and nobody claims an agent fell asleep */
+  static $cache = array();
+  $ck = $month . '|' . $bdo;
+  if (isset($cache[$ck])) return $cache[$ck];
+  $ex = perf_station_sql('a', $month);
+  if (perf_rules_on($month) && count(bdo_branch_list($bdo))) {
+    $round = 'JOIN bdo_branches bb ON bb.branch = a.branch AND bb.bdo = ?';
+    $rv = array($bdo);
+  } else {
+    $round = 'JOIN base bs ON bs.agent_id = a.id AND bs.month = ? AND bs.bdo = ?';
+    $rv = array($month, $bdo);
+  }
+  $n = null;
+  $lu = latest_perf_upload($month);
+  if ($lu) {
+    try {
+      /* does this file carry the two activeness columns at all? A file from
+       * before schema v34 does not, and counting nought from it would read as
+       * "nobody fell asleep" when the truth is "the file cannot say" */
+      $h = db()->prepare("SELECT 1 FROM service_history WHERE upload_id = ? AND (act_prev <> '' OR act_cur <> '') LIMIT 1");
+      $h->execute(array((int)$lu['id']));
+      if ($h->fetch()) {
+        $q = db()->prepare("SELECT COUNT(DISTINCT a.id) c
+                            FROM service_history s
+                            JOIN agents a ON a.id = s.agent_id
+                            $round
+                            WHERE s.upload_id = ? AND s.act_prev = 'ACTIVE' AND s.act_cur <> 'ACTIVE'" . $ex);
+        $q->execute(array_merge($rv, array((int)$lu['id'])));
+        $n = (int)$q->fetch()['c'];
+      }
+    } catch (Exception $e) { $n = null; /* v34 not applied - the fallback below */ }
+  }
+  if ($n === null) {
+    $q = db()->prepare("SELECT COUNT(*) c FROM agents a
+                        $round
+                        WHERE UPPER(TRIM(a.act_current)) = 'INACTIVE'
+                          AND UPPER(TRIM(CASE WHEN a.act_base_month = ? AND a.act_base <> ''
+                                              THEN a.act_base ELSE a.act_prev END)) = 'ACTIVE'
+                          AND NOT EXISTS (SELECT 1 FROM agent_month_kpi k
+                                          WHERE k.month = ? AND k.agent_id = a.id AND k.kpi = 'active')" . $ex);
+    $q->execute(array_merge($rv, array($month, $month)));
+    $n = (int)$q->fetch()['c'];
+  }
+  $cache[$ck] = $n;
+  return $n;
+}
+
+/*
+ * ACTIVENESS AS THE OFFICE HAS ALWAYS COUNTED IT: WOKEN MINUS SLEPT.
+ *
+ * Applied at every exit of bdo_actuals() and bdo_actuals_unflagged(), so the
+ * system holds ONE activeness figure for an officer whichever door a screen
+ * came in by. 'active' is the NET - the number the KPI is scored on - and the
+ * two halves ride beside it as 'waked' and 'lost', so a screen can print the
+ * arithmetic instead of a number nobody can check. Exactly the shape
+ * month_actuals() has always handed the office.
+ *
+ * THE NET CAN BE NEGATIVE AND IS NOT FLOORED. A month that lost more than it
+ * woke went backwards, and going backwards has to COST the score rather than
+ * merely fail to add to it - the same rule, for the same reason, as the
+ * office's own. bdo_score() caps attainment at 100 above and nothing below,
+ * and the screens have drawn a negative KPI as GOING BACKWARDS since v2.0.
+ */
+function bdo_net_active($k, $month, $bdo) {
+  $k['waked'] = (int)$k['active'];
+  $k['lost'] = bdo_lost_count($month, $bdo);
+  $k['active'] = $k['waked'] - $k['lost'];
+  return $k;
+}
 function bdo_actuals($month, $bdo) {
   /* from October 2026 an officer who holds branches is read off them */
   $br = branch_actuals($month, $bdo, false);
-  if ($br !== null) return $br;
+  if ($br !== null) return bdo_net_active($br, $month, $bdo);
   $st = db()->prepare('SELECT kpi, COUNT(*) n FROM agent_month_kpi WHERE month = ? AND bdo = ? GROUP BY kpi');
   $st->execute(array($month, $bdo));
   $k = array('served' => 0, 'visit' => 0, 'apk' => 0, 'active' => 0);
@@ -2807,7 +2909,7 @@ function bdo_actuals($month, $bdo) {
   $k['float'] = (float)$f->fetch()['f'] + (float)$dr['f'];
   $k['base'] = bdo_base_count($month, $bdo);
   $k['accel'] = accel_count($month, $bdo);
-  return $k;
+  return bdo_net_active($k, $month, $bdo);
 }
 
 /*
@@ -2821,7 +2923,7 @@ function bdo_actuals($month, $bdo) {
  */
 function bdo_actuals_unflagged($month, $bdo) {
   $br = branch_actuals($month, $bdo, true);
-  if ($br !== null) return $br;
+  if ($br !== null) return bdo_net_active($br, $month, $bdo);
   $st = db()->prepare("SELECT k.kpi, COUNT(*) n
                        FROM agent_month_kpi k
                        WHERE k.month = ? AND k.bdo = ?
@@ -2844,7 +2946,7 @@ function bdo_actuals_unflagged($month, $bdo) {
   $k['float'] = (float)$f->fetch()['f'] + (float)$dr['f'];
   $k['base'] = bdo_base_count($month, $bdo);
   $k['accel'] = accel_count($month, $bdo);
-  return $k;
+  return bdo_net_active($k, $month, $bdo);
 }
 
 /*
@@ -2953,6 +3055,14 @@ function bdo_score($actuals, $t) {
     } else {
       $pct = $target > 0 ? min(100, round($actual / $target * 100)) : null;
       $kpis[$col] = array('actual' => $actual, 'target' => $target, 'weight' => $w, 'pct' => $pct);
+      /* activeness is a net (bdo_net_active): carry both halves, so the screen
+       * can print "9 woken - 14 slept" rather than a bare -5 the officer has
+       * no way of checking. $pct is NOT floored here - a negative attainment
+       * must be able to pull his weighted average down. */
+      if ($col === 'activeness') {
+        $kpis[$col]['waked'] = (int)(isset($actuals['waked']) ? $actuals['waked'] : $actual);
+        $kpis[$col]['lost'] = (int)(isset($actuals['lost']) ? $actuals['lost'] : 0);
+      }
     }
     if ($w > 0 && $target > 0) { $acc += $pct * $w; $wsum += $w; }
   }
@@ -3031,13 +3141,22 @@ function save_proof_image($dataUrl) {
   return $name;
 }
 
-/* Activeness specialist: his ONLY KPI is activeness = waked + recruited. */
+/*
+ * Activeness specialist: his ONLY KPI is activeness = waked + recruited, less
+ * anything that fell asleep on a round of his own. He normally holds no branch
+ * and no base list - he works the whole office - so bdo_lost_count() has
+ * nothing to count against him and his figure is the plain tally it has always
+ * been. Where he HAS been given a round, the same net applies to him as to
+ * everybody else: one rule, not a second one for the specialist.
+ */
 function bdo_score_specialist($actuals, $t) {
   $target = (float)$t['activeness_target'];
   $actual = (float)$actuals['active'];
   $pct = $target > 0 ? min(100, round($actual / $target * 100)) : null;
   $flag = $pct === null ? 'none' : ($pct < 50 ? 'red' : ($pct >= 80 ? 'excellent' : 'mid'));
-  return array('kpis' => array('activeness' => array('actual' => $actual, 'target' => $target, 'weight' => 100, 'pct' => $pct)),
+  return array('kpis' => array('activeness' => array('actual' => $actual, 'target' => $target, 'weight' => 100, 'pct' => $pct,
+                                                     'waked' => (int)(isset($actuals['waked']) ? $actuals['waked'] : $actual),
+                                                     'lost' => (int)(isset($actuals['lost']) ? $actuals['lost'] : 0))),
                'score' => $pct, 'flag' => $flag);
 }
 function user_specialty($username) {

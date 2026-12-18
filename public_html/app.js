@@ -4,7 +4,7 @@
 
   /* Must match APP_VERSION in lib/helpers.php. If they differ, only SOME files
    * were uploaded - the app says so loudly instead of behaving strangely. */
-  var APP_VERSION = '2.12.0';
+  var APP_VERSION = '2.13.0';
 
   var state = { user: null, perms: {}, tab: 'dashboard', month: null, months: [], openMonth: null, agentPage: 1, agentPer: 50, _agentSeq: 0, _roles: [], _permMatrix: {}, _permRole: 'om' };
 
@@ -1187,7 +1187,9 @@
     { key: 'float', label: 'Float', icon: 'dollar', hint: 'float from SERVED agents only' },
     { key: 'visits', label: 'Agent Visits', icon: 'target', hint: 'visits (YES)' },
     { key: 'apk', label: 'Agent APK', icon: 'rotate', hint: 'on required APK version' },
-    { key: 'activeness', label: 'Agent Activeness', icon: 'zap', hint: 'waked (inactive -> active)' }
+    /* A NET, for the office and for the officer alike: the ones woken less
+       the ones that fell asleep. See bdo_net_active() in lib/helpers.php. */
+    { key: 'activeness', label: 'Agent Activeness', icon: 'zap', hint: 'net: woken (inactive -> active) less those that fell asleep' }
   ];
   /* Growing the round is a PERSON's target, never an office one - the office
    * does not gain agents, officers do. It must therefore sit in TARGET_DEFS
@@ -3344,7 +3346,7 @@
           ? '<input type="number" class="dlW" data-kpi="' + it.kpi + '" min="0" max="100" step="1" value="' +
             esc(w[it.kpi] == null ? '' : w[it.kpi]) + '" title="' + esc(t('Its weight in the score, %')) +
             '" aria-label="' + esc(nm + ' - ' + t('Its weight in the score, %')) + '"><i class="dl-pc">%</i>'
-          : '<i class="note dl-pc">' + t(it.kpi ? 'as signed off' : 'not scored') + '</i>') +
+          : '<i class="note dl-pc">' + t(it.kpi ? 'as signed off' : (it.half ? 'half of the net' : 'not scored')) + '</i>') +
         '</label>';
     }).join('') + '</div>' +
       '<p class="note" style="margin:8px 0 0">' + (cmp
@@ -5821,7 +5823,12 @@
       return '<div class="tg-row"><span class="tg-ic">' + svg(def.icon) + '</span>' +
         '<span class="tg-name">' + esc(def.label) + ' <span class="note">(' + k.weight + '%)</span></span>' +
         '<div class="bar' + (neg ? ' neg' : '') + '" style="flex:1"><i class="' + cls + '" style="width:' + pct + '%"></i></div>' +
-        '<span class="tg-meta">' + fmt(k.actual) + ' / ' + fmt(k.target) + '</span>' +
+        '<span class="tg-meta">' + fmt(k.actual) + ' / ' + fmt(k.target) +
+          /* activeness is a net, so show both halves: a bare -5 is a number he
+             cannot check, and the one figure he will argue about */
+          (k.lost ? '<br><span class="note">' + fmt(k.waked) + ' ' + t('woken') +
+                    ' &minus; ' + fmt(k.lost) + ' ' + t('slept') + '</span>' : '') +
+          '</span>' +
         '<span class="tg-pct' + (neg ? ' bad' : '') + '">' + (raw == null ? '-' : raw + '%') +
         (neg ? ' <span class="pill bad">' + t('GOING BACKWARDS') + '</span>' : '') + '</span></div>';
     }).join('');
@@ -7175,9 +7182,13 @@
     { k: 'visit', label: ['VISITS'], w: 220, kpi: 'visits', good: 'up' },
     { k: 'apk', label: ['APK', 'UPDATED'], w: 190, kpi: 'apk', good: 'up' },
     { k: 'accel', label: ['TXN', 'ACCELERATION'], w: 230, kpi: 'accel', good: 'up' },
-    { k: 'woken', label: ['INACTIVE', 'TO ACTIVE'], w: 170, kpi: 'activeness', good: 'up' },
-    { k: 'lost', label: ['ACTIVE TO', 'INACTIVE'], w: 170, kpi: '', good: 'down' },
-    { k: 'net', label: ['NET', 'ACTIVE'], w: 160, kpi: '', good: 'up' },
+    /* The activeness weight sits on NET ACTIVE, because the net is what the
+     * score is made of. The two columns either side of it are its halves -
+     * neither is scored on its own, and saying "not scored" of INACTIVE TO
+     * ACTIVE would read as though waking agents had stopped counting. */
+    { k: 'woken', label: ['INACTIVE', 'TO ACTIVE'], w: 170, kpi: '', half: true, good: 'up' },
+    { k: 'lost', label: ['ACTIVE TO', 'INACTIVE'], w: 170, kpi: '', half: true, good: 'down' },
+    { k: 'net', label: ['NET', 'ACTIVE'], w: 160, kpi: 'activeness', good: 'up' },
     { k: 'score', label: ['SCORE'], w: 210, kpi: '', good: 'up' }
   ];
   /* what the report has always shown - APK is the one you opt into */
@@ -7319,8 +7330,10 @@
     }
     var tableEnd = y;
 
-    /* key, the way it is printed under any office table */
-    var ky = y + FOOT / 2, kx = M;
+    /* key, the way it is printed under any office table - lifted a line, to
+     * make room for the one thing about the SCORE column that cannot be read
+     * off the table itself */
+    var ky = y + FOOT / 2 - 20, kx = M;
     text('Key:', kx, ky, 120, 30, '#333333', 'left', 700);
     kx += 90;
     [['#dcf5d3', '80% and above'], ['#fff1c7', '50% - 79%'], ['#ffdcd6', 'Below 50%']].forEach(function (key) {
@@ -7338,6 +7351,11 @@
       : 'Float: no performance file yet';
     if (opts.reweighted) note = 'Scored by the weights chosen for this report, not the month\'s official weights. ' + note;
     text(note, W - M, ky, W - 2 * M - 1100, 30, '#555555', 'right', 600);
+    /* SAID IN FULL, not squeezed into the corner note: the SCORE column reads
+     * the NET ACTIVE column, not INACTIVE TO ACTIVE, and the man whose round
+     * went backwards is scored for going backwards. */
+    text('SCORE: activeness is scored on NET ACTIVE - woken less those that fell asleep - so a round that lost more than it woke scores below nothing.',
+         M, ky + 44, W - 2 * M, 28, '#555555', 'left', 600);
     k.cv._wide = true;
     k.cv._head = HEAD; k.cv._head2 = TH; k.cv._head2To = tableEnd; k.cv._breaks = brk;
     return k.cv;
@@ -7899,8 +7917,10 @@
     function agentSheet(title, branchLine, list, o) {
       var pre = [];
       if (o.scoreKpis) {
+        /* 'Achieved' for activeness is the NET - woken less fallen asleep -
+           so the row must not be headed with one half of it */
         var KN = { serving: 'Served', float: 'Float', visits: 'Visits', apk: 'APK Updated',
-                   activeness: 'Inactive to Active', base: 'Base Growth', accel: 'Transaction Acceleration' };
+                   activeness: 'Net Active (woken - fell asleep)', base: 'Base Growth', accel: 'Transaction Acceleration' };
         pre.push({ cells: ['KPI', 'Target', 'Achieved', 'Weight', 'Score'], bold: true, fill: XLC.sect });
         Object.keys(o.scoreKpis).forEach(function (k) {
           var q = o.scoreKpis[k];
